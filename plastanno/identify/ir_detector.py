@@ -45,6 +45,7 @@ class IRSearchTimeout(Exception):
 
 
 _BLAST_TIMEOUT = 300
+_WORD_SIZES = (11, 28)
 
 
 def _self_blastn(genome_seq: str, min_ir_len: int):
@@ -53,17 +54,28 @@ def _self_blastn(genome_seq: str, min_ir_len: int):
     try:
         tmp.write(">g\n%s\n" % genome_seq)
         tmp.close()
-        proc = subprocess.run(
-            ["blastn", "-query", tmp.name, "-subject", tmp.name,
-             "-dust", "no", "-evalue", "1e-20", "-word_size", "11",
-             "-outfmt", "6 qstart qend sstart send length pident sstrand"],
-            capture_output=True, text=True, timeout=_BLAST_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        # Raised, not swallowed: "no IR found" and "the search did not finish" are
-        # different results, and the caller must be able to say which one it has.
-        raise IRSearchTimeout(
-            "the IR self-BLASTN did not finish within %d s" % _BLAST_TIMEOUT) from None
+        proc = None
+        # Word size 11 first, as always. On large AT-rich plastomes (Cypripedium,
+        # >200 kb) it yields ~10^5 HSPs and takes about as long as the limit; word
+        # size 28 finds the same repeat there in seconds, so it is tried once before
+        # giving up. It is a retry only: genomes that finish keep their result.
+        for word in _WORD_SIZES:
+            try:
+                proc = subprocess.run(
+                    ["blastn", "-query", tmp.name, "-subject", tmp.name,
+                     "-dust", "no", "-evalue", "1e-20", "-word_size", str(word),
+                     "-outfmt", "6 qstart qend sstart send length pident sstrand"],
+                    capture_output=True, text=True, timeout=_BLAST_TIMEOUT,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                print("      IR self-BLASTN (word size %d) exceeded %d s"
+                      % (word, _BLAST_TIMEOUT))
+        if proc is None:
+            # Raised, not swallowed: "no IR found" and "the search did not finish" are
+            # different results, and the caller must be able to say which one it has.
+            raise IRSearchTimeout(
+                "the IR self-BLASTN did not finish within %d s" % _BLAST_TIMEOUT)
     finally:
         try:
             os.unlink(tmp.name)

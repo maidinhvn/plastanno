@@ -50,6 +50,29 @@ finally:
 check("exception type", raised, "IRSearchTimeout")
 check("the time limit is unchanged", ir_detector._BLAST_TIMEOUT, 300)
 
+print("\na timeout at word size 11 is retried once at word size 28")
+calls = []
+
+
+def first_times_out(cmd, *a, **k):
+    calls.append(cmd[cmd.index("-word_size") + 1])
+    if len(calls) == 1:
+        raise subprocess.TimeoutExpired(cmd, k.get("timeout", 0))
+    return real_run(["true"], capture_output=True, text=True)
+
+
+subprocess.run = first_times_out
+try:
+    try:
+        got = ir_detector.detect_ir_boundaries("ACGT" * 100)
+        raised = None
+    except Exception as e:                                    # noqa: BLE001
+        raised = type(e).__name__
+finally:
+    subprocess.run = real_run
+check("word sizes tried, in order", calls, ["11", "28"])
+check("no exception when the retry finishes", raised, None)
+
 print("\nthe report states the unfinished search and not 'no IR detected'")
 with tempfile.TemporaryDirectory() as tmp:
     p = os.path.join(tmp, "r.report")
