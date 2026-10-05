@@ -2,12 +2,15 @@
 
 The database (~266 MB compressed, ~700 MB extracted) is not shipped with the
 package. ``plastanno fetch-db`` downloads it into the platform user-data dir, where
-:func:`plastanno.paths.db_root` then finds it automatically. Override the location
-with ``$PLASTANNO_DB``.
+:func:`plastanno.paths.db_root` then finds it automatically. With ``$PLASTANNO_DB``
+set, it is installed there instead, which is also where ``db_root`` looks first.
 """
 import hashlib
+import os
+import shutil
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -49,8 +52,9 @@ _progress.next_milestone = 0
 
 
 def fetch_db(force: bool = False) -> Path:
-    parent = _data_parent()
-    dbdir = parent / "database"
+    from .paths import db_install_dir
+    dbdir = db_install_dir()
+    parent = dbdir.parent
     if (dbdir / "blast_db").exists() and not force:
         print(f"Database already present at {dbdir} (use --force to re-download).")
         return dbdir
@@ -71,12 +75,21 @@ def fetch_db(force: bool = False) -> Path:
         tar.unlink()
         sys.exit(f"ERROR: checksum mismatch ({h.hexdigest()} != {MD5})")
 
-    print(f"[3/3] Extracting into {parent} ...")
-    with tarfile.open(tar) as t:
-        try:
-            t.extractall(parent, filter="data")   # Python >= 3.12
-        except TypeError:
-            t.extractall(parent)
+    print(f"[3/3] Extracting into {dbdir} ...")
+    # The archive's top directory is "database". It is unpacked beside the target
+    # and then moved onto it, so a target with another name ($PLASTANNO_DB) works.
+    stage = Path(tempfile.mkdtemp(prefix="plastanno-db-", dir=parent))
+    try:
+        with tarfile.open(tar) as t:
+            try:
+                t.extractall(stage, filter="data")   # Python >= 3.12
+            except TypeError:
+                t.extractall(stage)
+        if dbdir.exists():
+            shutil.rmtree(dbdir)
+        os.replace(stage / "database", dbdir)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     tar.unlink()
     print(f"Done. Database installed at {dbdir}")
     return dbdir

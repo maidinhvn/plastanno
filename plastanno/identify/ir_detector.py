@@ -40,6 +40,13 @@ import tempfile
 from typing import Dict, Optional, Tuple
 
 
+class IRSearchTimeout(Exception):
+    """The self-BLASTN of the IR search did not finish within its time limit."""
+
+
+_BLAST_TIMEOUT = 300
+
+
 def _self_blastn(genome_seq: str, min_ir_len: int):
     """Return minus-strand HSPs as (qs, qe, ss, se, length, pident)."""
     tmp = tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False)
@@ -50,8 +57,13 @@ def _self_blastn(genome_seq: str, min_ir_len: int):
             ["blastn", "-query", tmp.name, "-subject", tmp.name,
              "-dust", "no", "-evalue", "1e-20", "-word_size", "11",
              "-outfmt", "6 qstart qend sstart send length pident sstrand"],
-            capture_output=True, text=True, timeout=300,
+            capture_output=True, text=True, timeout=_BLAST_TIMEOUT,
         )
+    except subprocess.TimeoutExpired:
+        # Raised, not swallowed: "no IR found" and "the search did not finish" are
+        # different results, and the caller must be able to say which one it has.
+        raise IRSearchTimeout(
+            "the IR self-BLASTN did not finish within %d s" % _BLAST_TIMEOUT) from None
     finally:
         try:
             os.unlink(tmp.name)

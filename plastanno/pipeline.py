@@ -99,8 +99,18 @@ def run(
     # ── Step 2: IR boundary detection ────────────────────────────────────────
     print("\n[2/7] Detecting IR/LSC/SSC boundaries...")
     t2 = time.time()
-    from .identify.ir_detector import detect_ir_boundaries
-    ir_boundaries = detect_ir_boundaries(genome_seq)
+    from .identify.ir_detector import detect_ir_boundaries, IRSearchTimeout
+    run_warnings = []
+    try:
+        ir_boundaries = detect_ir_boundaries(genome_seq)
+    except IRSearchTimeout as e:
+        # The run continues as for a plastome without an IR, and says so in the
+        # report: an annotation with a warning is worth more than a traceback.
+        ir_boundaries = {"LSC": (0, genome_len)}
+        run_warnings.append(
+            "IR search not completed (%s); genome annotated as single-copy. Genes of "
+            "the inverted repeat may be annotated in one copy only." % e)
+        print("      WARNING: %s" % run_warnings[-1])
     if ir_boundaries is None:
         ir_boundaries = {"LSC": (0, genome_len)}   # IR-lacking / single-copy plastome
         print("      No IR pair >= 10 kb found — treating as single-copy (LSC only)")
@@ -339,6 +349,7 @@ def run(
         genome_len   = genome_len,
         ir_boundaries= ir_boundaries,
         relatives    = relatives,
+        run_warnings = run_warnings,
         out_dir      = out_dir,
         prefix       = prefix,
         no_plot      = no_plot,

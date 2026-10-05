@@ -205,8 +205,8 @@ conda create -n plastanno -c conda-forge -c bioconda \
 `python3 plastanno.py …` (see [Usage](#usage)).
 
 `plastanno fetch-db` downloads the database into a platform data directory
-(`~/.local/share/plastanno/database` on Linux). Override the location with
-`$PLASTANNO_DB`. Running from a source checkout without installing also works:
+(`~/.local/share/plastanno/database` on Linux). Set `$PLASTANNO_DB` to another
+directory before `fetch-db` to install it there; `plastanno run` reads the same variable. Running from a source checkout without installing also works:
 use `python3 plastanno.py …` and `bash scripts/get_database.sh` (which places the
 database under `./database`).
 

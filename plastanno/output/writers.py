@@ -528,7 +528,7 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
 
 def write_report(annotations, accession, genome_len,
                   ir_boundaries, relatives, elapsed,
-                  out_path):
+                  out_path, run_warnings=None):
     """Write QC report with provenance summary."""
     with open(out_path, "w") as f:
         f.write(f"Plastanno Report\n")
@@ -544,8 +544,12 @@ def write_report(annotations, accession, genome_len,
             f.write(f"  {region}: {s:,} - {e:,} ({e-s:,} bp)\n")
 
         # Warnings for atypical structures (manual curation advised)
-        warns = []
-        if not any(r in ir_boundaries for r in ("IRa", "IRb")):
+        # run_warnings: what the pipeline could not complete (e.g. the IR search
+        # timing out). When the IR search did not finish, "no IR detected" would
+        # state a result that was never obtained, so it is not added.
+        warns = list(run_warnings or [])
+        ir_unfinished = any(w.startswith("IR search not completed") for w in warns)
+        if not ir_unfinished and not any(r in ir_boundaries for r in ("IRa", "IRb")):
             warns.append("No inverted repeat detected; genome annotated as single-copy. "
                          "If a standard quadripartite plastome was expected, inspect the IR "
                          "manually; if this is an IR-lacking or reduced plastome (e.g. a "
@@ -668,7 +672,8 @@ def write_report(annotations, accession, genome_len,
 
 def write_all(annotations, genome_seq, accession,
                genome_len, ir_boundaries, relatives,
-               out_dir, prefix, no_plot=False, elapsed=0, organism=None):
+               out_dir, prefix, no_plot=False, elapsed=0, organism=None,
+               run_warnings=None):
     """Write all output files."""
     out_dir = Path(out_dir)
     files   = []
@@ -764,7 +769,8 @@ def write_all(annotations, genome_seq, accession,
     rep_path = out_dir / f"{seq_id}.report"
     write_report(
         annotations, seq_id, genome_len,
-        ir_boundaries, relatives, elapsed, rep_path
+        ir_boundaries, relatives, elapsed, rep_path,
+        run_warnings=run_warnings
     )
     files.append(rep_path)
 

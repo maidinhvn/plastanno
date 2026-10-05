@@ -40,6 +40,21 @@ def user_data_parent() -> Path:
         return Path.home() / ".local" / "share" / "plastanno"
 
 
+def db_install_dir() -> Path:
+    """Directory ``plastanno fetch-db`` installs the database into.
+
+    The same place ``db_root`` reads first: ``$PLASTANNO_DB`` when it is set, else
+    ``database/`` under the user-data directory. ``fetch-db`` used to ignore the
+    variable, so a user who set it to choose the location got the database in the
+    default place while ``plastanno run`` looked only in ``$PLASTANNO_DB`` and
+    sent them back to ``fetch-db``, which reported the database as present.
+    """
+    env = os.environ.get("PLASTANNO_DB")
+    if env:
+        return Path(env).expanduser()
+    return user_data_parent() / "database"
+
+
 def config_dir() -> Path:
     """Small runtime configs (gene_catalog.json, exon_templates.json, boundary_db/).
 
