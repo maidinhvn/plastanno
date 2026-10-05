@@ -138,10 +138,9 @@ def finalize_qc(annotations, genome_seq, boundary_conflict_bp=None, genome_len=N
             ann.notes.append(QC + "internal stop codon(s) (n=%d): possible pseudogene "
                              "or RNA-editing site" % n_stop)
 
-        alts = SPECIAL_START_CODONS.get(ann.gene_name)
-        if alts and not ann.is_pseudogene:
-            if _coords.extract(genome_seq, ann, genome_len)[:3].upper() in tuple(alts):
-                ann.rna_edited_start = True
+        if not ann.is_pseudogene and start_needs_editing(
+                ann.gene_name, _coords.extract(genome_seq, ann, genome_len)[:3]):
+            ann.rna_edited_start = True
 
         # a CDS that is not a whole number of codons cannot be read; keep the
         # coordinates, drop the meaningless translation, mark it partial
@@ -174,6 +173,20 @@ MOVED_5P = "[start moved] "
 IR_SEARCH = "[IR search] "
 # Initiation codons of NCBI genetic code 11, the ones table2asn accepts as a CDS start.
 TABLE11_STARTS = ("ATG", "GTG", "TTG", "CTG", "ATT", "ATC", "ATA")
+
+
+def start_needs_editing(gene_name, codon):
+    """True when a CDS start is one that RNA editing must turn into AUG.
+
+    SPECIAL_START_CODONS lists every non-ATG start accepted for a gene, which mixes
+    two kinds: ACG, edited to AUG, and GTG, an initiation codon of genetic code 11
+    that is read as it stands. Only the first kind is an RNA-editing exception. The
+    mark used to be set for both, so /exception="RNA editing" (and transl_except in
+    the feature table) was also written on GTG starts, which need none.
+    """
+    from .reconcile import SPECIAL_START_CODONS   # local, as elsewhere here: import cycle
+    codon = (codon or "").upper()
+    return codon in SPECIAL_START_CODONS.get(gene_name, ()) and codon not in TABLE11_STARTS
 STOP_CODONS = ("TAA", "TAG", "TGA")
 
 
