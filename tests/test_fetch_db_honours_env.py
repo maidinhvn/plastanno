@@ -45,9 +45,16 @@ with tempfile.TemporaryDirectory() as tmp:
     src = tmp / "src.tar.gz"
     fetch_db.MD5 = archive(src)
     fetch_db.URL = src.as_uri()
-    saved = {k: os.environ.get(k) for k in ("PLASTANNO_DB", "XDG_DATA_HOME")}
+    saved = {k: os.environ.get(k) for k in ("PLASTANNO_DB", "XDG_DATA_HOME", "HOME")}
     try:
-        os.environ["XDG_DATA_HOME"] = str(tmp / "xdg")
+        # The user-data directory is moved into the temporary directory whether or not
+        # platformdirs is installed: with it, $XDG_DATA_HOME decides; without it, $HOME.
+        # Otherwise this test would install its dummy archive in the real one.
+        os.environ["HOME"] = str(tmp / "home")
+        os.environ["XDG_DATA_HOME"] = str(tmp / "home" / ".local" / "share")
+        userdata = tmp / "home" / ".local" / "share" / "plastanno"
+        check("the user-data directory is inside the temporary directory",
+              paths.user_data_parent(), userdata)
 
         print("with $PLASTANNO_DB set, fetch-db installs there")
         target = tmp / "chosen" / "mydb"
@@ -55,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
         got = fetch_db.fetch_db()
         check("returned directory is $PLASTANNO_DB", got, target)
         check("blast_db is inside it", (target / "blast_db" / "genus_reps.nsq").exists(), True)
-        check("nothing was written to the user-data directory", (tmp / "xdg").exists(), False)
+        check("nothing was written to the user-data directory", userdata.exists(), False)
         check("db_root finds what fetch-db installed", paths.db_root(), target)
         check("no archive or staging directory is left beside it",
               sorted(p.name for p in target.parent.iterdir()), ["mydb"])
@@ -67,10 +74,44 @@ with tempfile.TemporaryDirectory() as tmp:
         fetch_db.fetch_db(force=True)
         check("with --force it is replaced", (target / "marker").exists(), False)
 
+        print("\na directory that holds something else is refused and left alone")
+        other = tmp / "my_project"
+        other.mkdir()
+        (other / "thesis.docx").write_text("not a database")
+        os.environ["PLASTANNO_DB"] = str(other)
+        try:
+            fetch_db.fetch_db()
+            refused = False
+        except SystemExit:
+            refused = True
+        check("fetch-db stops", refused, True)
+        check("the directory and its file are untouched",
+              sorted(p.name for p in other.iterdir()), ["thesis.docx"])
+        check("nothing was downloaded beside it",
+              (tmp / "plastanno-database.tar.gz").exists(), False)
+        try:
+            fetch_db.fetch_db(force=True)
+            refused = False
+        except SystemExit:
+            refused = True
+        check("--force does not override the refusal", refused, True)
+        check("  ... and the file is still there", (other / "thesis.docx").exists(), True)
+
+        print("\nan empty directory, and one holding a partial database, are filled")
+        empty = tmp / "empty"
+        empty.mkdir()
+        os.environ["PLASTANNO_DB"] = str(empty)
+        check("empty directory", (fetch_db.fetch_db() / "blast_db").exists(), True)
+        partial = tmp / "partial"
+        (partial / "protein_db").mkdir(parents=True)
+        os.environ["PLASTANNO_DB"] = str(partial)
+        check("partial database (no blast_db) is replaced", (fetch_db.fetch_db() / "blast_db").exists(), True)
+
         print("\nwithout the variable, the user-data directory is used (control)")
         del os.environ["PLASTANNO_DB"]
         got = fetch_db.fetch_db()
-        check("installed under the user-data directory", got, paths.user_data_parent() / "database")
+        check("installed under the user-data directory", got, userdata / "database")
+        check("  ... by an actual installation", (userdata / "database" / "blast_db").exists(), True)
         check("db_root finds it", paths.db_root(), got)
     finally:
         for k, v in saved.items():

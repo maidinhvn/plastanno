@@ -51,6 +51,16 @@ def _progress(blocks, bsize, total):
 _progress.next_milestone = 0
 
 
+# What the archive unpacks to. A directory holding any of these is a database (whole,
+# or left partial by an interrupted extraction of an older release) and may be replaced.
+_DB_PARTS = ("blast_db", "protein_db", "hmm_db", "trna_db", "rrna_db", "exon_db",
+             "boundary_db", "gene_catalog.json", "exon_templates.json")
+
+
+def _holds_database(d: Path) -> bool:
+    return any((d / name).exists() for name in _DB_PARTS)
+
+
 def fetch_db(force: bool = False) -> Path:
     from .paths import db_install_dir
     dbdir = db_install_dir()
@@ -58,6 +68,16 @@ def fetch_db(force: bool = False) -> Path:
     if (dbdir / "blast_db").exists() and not force:
         print(f"Database already present at {dbdir} (use --force to re-download).")
         return dbdir
+
+    # The target is replaced as a whole further down, and $PLASTANNO_DB can name any
+    # directory. One that holds something else is refused here, before the download:
+    # a mistyped variable must not cost the user a directory.
+    if dbdir.exists() and not dbdir.is_dir():
+        sys.exit(f"ERROR: {dbdir} exists and is not a directory.")
+    if dbdir.is_dir() and any(dbdir.iterdir()) and not _holds_database(dbdir):
+        sys.exit(f"ERROR: {dbdir} is not empty and does not hold a Plastanno database.\n"
+                 f"fetch-db replaces the whole directory, so it will not write there.\n"
+                 f"Point $PLASTANNO_DB at a new or empty directory.")
 
     parent.mkdir(parents=True, exist_ok=True)
     tar = parent / "plastanno-database.tar.gz"
@@ -86,7 +106,7 @@ def fetch_db(force: bool = False) -> Path:
             except TypeError:
                 t.extractall(stage)
         if dbdir.exists():
-            shutil.rmtree(dbdir)
+            shutil.rmtree(dbdir)        # empty, or a database being replaced (checked above)
         os.replace(stage / "database", dbdir)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
