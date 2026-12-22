@@ -8,6 +8,44 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.1.1] — 2026-12-22
+
+A bug-fix release: the same commands, options and reference database (no `fetch-db`
+needed after upgrading). It removes RNA-editing exceptions that 3.1.0 wrote by mistake;
+genes, coordinates, sequences and flags stay the same.
+
+How it was checked: on 60 development genomes, against criteria fixed before the run,
+the output was the same as that of 3.1.0 except for the mistaken exceptions.
+
+### Fixed
+
+- **RNA-editing exceptions are no longer written on GTG starts.**
+  - 3.1.0 wrote `/exception="RNA editing"` in the `.gb`, and `transl_except` in the
+    `.tbl`, on every CDS that starts at one of the gene's special start codons. That is
+    right for ACG, which RNA editing turns into AUG (ndhD, psbL, rpl2, ycf1). It is wrong
+    for GTG (mostly rps19 and ycf1, also rps12 and ndhD), an initiation codon of genetic
+    code 11 that needs no editing.
+  - NCBI's validator accepts a GTG start with or without the exception, so it did not
+    report the mistake.
+  - **For files made with 3.1.0,** run the genome again, or delete the exception of each
+    CDS that starts at GTG: the `/exception` line in the `.gb` and the `transl_except`
+    line in the `.tbl`. Keep those of CDS that start at ACG.
+- **`fetch-db` installs the database into `$PLASTANNO_DB` when it is set.** It used to
+  ignore the variable, while `plastanno run` looked only there and did not find the
+  database. It refuses a directory that holds other files, because it replaces the whole
+  directory.
+- **A genome whose inverted-repeat search takes longer than 300 s no longer stops the
+  run.** This happens on some large AT-rich plastomes (*Cypripedium*, over 200 kb).
+  - The search is tried once more with a longer word size, which finds the repeat there
+    in seconds.
+  - If that also runs out of time, the genome is annotated as single-copy, and the
+    `.report` says that the search was not completed.
+  - Genomes whose first search finishes keep their result.
+
+### Known limitations
+
+Those of 3.1.0 remain.
+
 ## [3.1.0] — 2026-10-01
 
 A minor release: the same commands, options and reference database (no `fetch-db`

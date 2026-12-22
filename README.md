@@ -134,7 +134,7 @@ is no self-update command:
 conda activate plastanno
 conda update -c conda-forge -c bioconda plastanno     # to the newest release
 # or pin an exact release:
-conda install -c conda-forge -c bioconda plastanno=3.1.0
+conda install -c conda-forge -c bioconda plastanno=3.1.1
 ```
 
 Check what you are actually running (report this when asking for support, and
@@ -205,10 +205,11 @@ conda create -n plastanno -c conda-forge -c bioconda \
 `python3 plastanno.py …` (see [Usage](#usage)).
 
 `plastanno fetch-db` downloads the database into a platform data directory
-(`~/.local/share/plastanno/database` on Linux). Set `$PLASTANNO_DB` to another
-directory before `fetch-db` to install it there; `plastanno run` reads the same variable. Running from a source checkout without installing also works:
-use `python3 plastanno.py …` and `bash scripts/get_database.sh` (which places the
-database under `./database`).
+(`~/.local/share/plastanno/database` on Linux). To install it elsewhere, set
+`$PLASTANNO_DB` to a new or empty directory before `fetch-db`, and keep it set for
+`plastanno run`, which reads the same variable. Running from a source checkout without
+installing also works: use `python3 plastanno.py …` and `bash scripts/get_database.sh`
+(which places the database under `./database`).
 
 Then verify everything is found (modules, databases, external tools):
 
@@ -333,6 +334,10 @@ markers:
 - The `.report` lists these CDS in its "Submission check" section.
 - Partial CDS and the RNA-editing exception are exempt from the check, as they are
   for the validator.
+- The RNA-editing exception is written for a CDS that starts at ACG, which editing turns
+  into AUG: `/exception="RNA editing"` in the `.gb`, `transl_except` in the `.tbl`. A GTG
+  start is valid as it stands and gets neither. 3.1.0 wrote them on GTG starts too; for
+  files made with it, see the [3.1.1 changelog entry](CHANGELOG.md).
 
 ## Databases
 
