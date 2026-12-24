@@ -8,7 +8,7 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
-## [3.1.2] — unreleased
+## [3.1.2] — 2026-12-24
 
 A new circular map. The annotation is that of 3.1.1: the same commands, options and
 reference database (no `fetch-db` needed after upgrading), and the same genes,
