@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."        # project root (so database/ is found)
 
-# 1) Single genome -> out_example/NC_053537.1/ (6 files + a circular map)
+# 1) Single genome -> out_example/NC_053537.1/ (9 files + a circular map)
 python3 plastanno.py run example/NC_053537.1.fasta \
         --output out_example/NC_053537.1 --threads 4
 

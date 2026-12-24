@@ -227,17 +227,20 @@ then a built-in default — set `PLASTANNO_EXONERATE` if yours is elsewhere.
 > stops at the "Finding closest relatives" step with a BLAST database error.
 
 ```bash
-# Annotate ONE genome (a single FASTA file) -> 6 files + a circular map
+# Annotate ONE genome (a single FASTA file) -> 9 files + a circular map
 # (.png/.pdf/.svg) in out/
-plastanno run genome.fasta --output out/ --threads 8
+plastanno run genome.fasta --output out/
 
 # Skip the map (e.g. for large batches / benchmarks)
 plastanno run genome.fasta --output out/ --no-plot
 
 # Annotate a WHOLE FOLDER: pass the DIRECTORY path (not a file, not a glob).
 # `batch` scans that directory itself for every *.fasta and *.fa inside it.
-plastanno batch genomes/ --output out/ --threads 8
+plastanno batch genomes/ --output out/
 ```
+
+> **Threads** are optional: `--threads N` sets how many CPU threads BLAST and HMMER use
+> (default 4).
 
 > **Note on `batch`:** the argument is a *directory*, e.g. `genomes/`. Do **not**
 > pass a shell glob — `plastanno batch genomes/*.fasta` does not work, because the
@@ -292,8 +295,8 @@ the tool immediately (you still need the external tools and the full `database/`
 - `example/NC_008325.1.fasta` — *Daucus carota* (carrot, Apiaceae)
 
 ```bash
-# Annotate one of the examples (writes 6 files + a circular map)
-python3 plastanno.py run example/NC_053537.1.fasta --output out_example/NC_053537.1 --threads 4
+# Annotate one of the examples (writes 9 files + a circular map)
+python3 plastanno.py run example/NC_053537.1.fasta --output out_example/NC_053537.1
 
 # ...or run the bundled script, which does a single run and a batch run
 bash example/run_example.sh
@@ -312,6 +315,8 @@ summary, and `..._map.png` for the circular map.
 | `<acc>.tbl` | NCBI 5-column feature table — the file `table2asn` needs to build a submission (`.sqn`); supply your own `.sbt` template |
 | `<acc>.faa` / `.ffn` / `.frn` | protein / CDS-nucleotide / RNA FASTA |
 | `<acc>.report` | QC summary: IR boundaries, confidence distribution, a categorised functional gene table, and features flagged for review |
+| `<acc>.provenance.json` | the command, input checksum, options and database used for the run |
+| `<acc>.trna_alternatives.tsv` | the tRNA models of the other callers at loci where a different model was kept |
 | `<acc>_map.png/.pdf/.svg` | circular plastome map (unless `--no-plot`) |
 
 ### Flags and review notes
@@ -411,9 +416,10 @@ genomes rather than within one.
 
 If you use Plastanno, please cite both of these, archived on Zenodo:
 - **The software:** [doi.org/10.5281/zenodo.23073714](https://doi.org/10.5281/zenodo.23073714).
-  This DOI covers all versions; 3.1.0 has its own DOI,
-  [10.5281/zenodo.23073715](https://doi.org/10.5281/zenodo.23073715). GitHub's "Cite this
-  repository" reads `CITATION.cff`.
+  This DOI covers all versions. Each version also has its own:
+  [10.5281/zenodo.25588851](https://doi.org/10.5281/zenodo.25588851) for 3.1.1 and
+  [10.5281/zenodo.23073715](https://doi.org/10.5281/zenodo.23073715) for 3.1.0. GitHub's
+  "Cite this repository" reads `CITATION.cff`.
 - **The reference-database archive:**
   [doi.org/10.5281/zenodo.20807994](https://doi.org/10.5281/zenodo.20807994).
 
