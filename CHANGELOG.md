@@ -8,7 +8,7 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
-## [3.1.1] — 2026-12-22
+## [3.1.1] — 2026-12-24
 
 A bug-fix release: the same commands, options and reference database (no `fetch-db`
 needed after upgrading). It removes RNA-editing exceptions that 3.1.0 wrote by mistake;
