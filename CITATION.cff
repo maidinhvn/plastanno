@@ -32,7 +32,7 @@ authors:
   - family-names: "Yang"
     given-names: "Tae-Jin"
     affiliation: "Seoul National University"
-version: "3.1.1"
+version: "3.1.2"
 doi: "10.5281/zenodo.23073714"
 identifiers:
   - type: doi

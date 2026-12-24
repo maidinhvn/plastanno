@@ -794,7 +794,7 @@ def write_all(annotations, genome_seq, accession,
             _org = (_rec.annotations.get("organism") or "").strip()
             if not _org or _org == PLACEHOLDER_ORGANISM:
                 _org = seq_id
-            _pcm.draw_map(_rec, _ir, _org, 180, str(out_dir / f"{seq_id}_map"), dpi=300)
+            _pcm.draw_map(_rec, _ir, _org, 180, str(out_dir / f"{seq_id}_map"))
             for _ext in (".png", ".pdf", ".svg"):
                 _p = out_dir / f"{seq_id}_map{_ext}"
                 if _p.exists() and _p not in files:

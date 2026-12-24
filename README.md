@@ -134,7 +134,7 @@ is no self-update command:
 conda activate plastanno
 conda update -c conda-forge -c bioconda plastanno     # to the newest release
 # or pin an exact release:
-conda install -c conda-forge -c bioconda plastanno=3.1.1
+conda install -c conda-forge -c bioconda plastanno=3.1.2
 ```
 
 Check what you are actually running (report this when asking for support, and
@@ -317,7 +317,7 @@ summary, and `..._map.png` for the circular map.
 | `<acc>.report` | QC summary: IR boundaries, confidence distribution, a categorised functional gene table, and features flagged for review |
 | `<acc>.provenance.json` | the command, input checksum, options and database used for the run |
 | `<acc>.trna_alternatives.tsv` | the tRNA models of the other callers at loci where a different model was kept |
-| `<acc>_map.png/.pdf/.svg` | circular plastome map (unless `--no-plot`) |
+| `<acc>_map.png/.pdf/.svg` | circular plastome map with the name of every gene, sized for a journal page: about 170 mm wide, names in 7 pt (unless `--no-plot`) |
 
 ### Flags and review notes
 

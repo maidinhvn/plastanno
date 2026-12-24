@@ -8,6 +8,43 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.1.2] — unreleased
+
+A new circular map. The annotation is that of 3.1.1: the same commands, options and
+reference database (no `fetch-db` needed after upgrading), and the same genes,
+coordinates, sequences and flags.
+
+How it was checked: against criteria fixed before the run, the map was drawn for
+84 development genomes and read back from its file, and the annotation files of 12
+development genomes were compared with those of 3.1.1.
+
+### Changed
+
+- **The circular map is drawn for print.**
+  - It fits a journal page, about 170 mm wide, with gene names in 7 pt that do not touch
+    each other. Earlier maps were 15 inches wide, so their names shrank to about 4 pt on
+    such a page. A genome with more genes than fit gets a larger circle and page.
+  - The colours of the gene classes are easy to tell apart, also for colour-blind readers.
+    "Other genes" and the inverted repeat used to have almost the same orange.
+  - The ring is now grey, and the exons of a gene are joined by a thin line.
+  - The `.png` has 600 dpi (it had 300).
+- A genome without an inverted repeat gets a plain ring.
+
+### Fixed
+
+Map only; the annotation files were right.
+
+- **The trans-spliced rps12 is drawn on the correct strands.** Its exons on the plus
+  strand used to be drawn on the inside of the ring, with the minus strand.
+- **The ring is right when position 1 of the sequence lies in the small single-copy
+  region.** The inverted repeats used to be drawn around almost the whole circle.
+- **`--ir` of the stand-alone map script gives the size of every region.** It used to
+  report a large single-copy region of 0 bp.
+
+### Known limitations
+
+Those of 3.1.0 remain.
+
 ## [3.1.1] — 2026-12-24
 
 A bug-fix release: the same commands, options and reference database (no `fetch-db`
