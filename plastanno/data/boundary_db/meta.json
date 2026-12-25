@@ -6,7 +6,8 @@
   "n_exons": 2
  },
  "ycf3": {
-  "n_exons": 3
+  "n_exons": 3,
+  "keep_ends": true
  },
  "petB": {
   "n_exons": 2

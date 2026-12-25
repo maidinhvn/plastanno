@@ -475,6 +475,12 @@ _DONOR = "GT"                       # group-II intron 5' splice site (GU)
 _ACCEPTORS = {"AT", "AC", "AG"}     # 3' splice site (group-II AY, or canonical AG)
 
 
+def _on_groupii_motif(donor5, acceptor2):
+    """Do an intron's first five and last two bases read GTGYG...AY, as in plastid group II introns?"""
+    return donor5[:3] == "GTG" and donor5[3:4] in ("C", "T") and donor5[4:5] == "G" \
+        and acceptor2 in ("AC", "AT")
+
+
 def _translate(seq):
     seq = seq[: len(seq) // 3 * 3]
     if not seq:
@@ -542,6 +548,14 @@ def _recover_first_exon(feat, genome_seq, profile, median_len):
     consensus. The long exon's 5' boundary is allowed to be trimmed by a few bp
     (`delta`): Exonerate often over-/under-extends it into the intron by 1–2
     codons, which would otherwise shift the reading frame and hide the true start.
+
+    An intron with the conserved ends of group II introns (GTGYG...AY) is preferred to
+    one without them, and the N-terminus decides among those that are left. The
+    N-terminus alone is not enough: where petB reads MSKIYDW, an 8 bp exon that
+    loses the lysine (MSVYDW) resembles more reference proteins than the true 6 bp one.
+    A call that already is a complete reading frame with an N-terminus as well supported
+    as the best split one has no intron, and stays as it is (petB of many
+    non-angiosperms).
     Returns True and mutates `feat` (exons/start/end) on success.
     """
     if len(feat.exons) > 1:          # already multi-exon — nothing to recover
@@ -556,20 +570,22 @@ def _recover_first_exon(feat, genome_seq, profile, median_len):
     # Candidate exon2 5'-boundary trims, keeping only those left by a canonical
     # group-II acceptor site (intron ends in A[T/C], or AG). exon2_coding[d] is the
     # coding sequence of the long exon trimmed by d bp at its 5' end.
-    exon2_coding = {}
+    exon2_coding, acceptor = {}, {}
     for d in range(_MAX_TRIM):
         if strand == 1:
             acc = genome_seq[e2s + d - 2:e2s + d]
             if acc in _ACCEPTORS:
                 exon2_coding[d] = genome_seq[e2s + d:e2e]
+                acceptor[d] = acc
         else:
             acc = rc(genome_seq[e2e - d:e2e - d + 2])
             if acc in _ACCEPTORS:
                 exon2_coding[d] = rc(genome_seq[e2s:e2e - d])
+                acceptor[d] = acc
     if not exon2_coding:
         return False
 
-    best = None  # (support, -intron, (exon1_start, exon1_end), delta)
+    best = None  # (on the group II motif, support, -intron, (exon1_start, exon1_end), delta)
 
     if strand == 1:
         lo = max(0, e2s - _MAX_INTRON)
@@ -587,7 +603,8 @@ def _recover_first_exon(feat, genome_seq, profile, median_len):
                 for d, e2c in exon2_coding.items():
                     ok, sup = _score_spliced(e1c + e2c, profile, median_len)
                     if ok and sup >= _MIN_SUPPORT:
-                        cand = (sup, -(e2s + d - e1e), (g, e1e), d)
+                        cand = (_on_groupii_motif(genome_seq[e1e:e1e + 5], acceptor[d]),
+                                sup, -(e2s + d - e1e), (g, e1e), d)
                         if best is None or cand > best:
                             best = cand
     else:
@@ -606,15 +623,21 @@ def _recover_first_exon(feat, genome_seq, profile, median_len):
                 for d, e2c in exon2_coding.items():
                     ok, sup = _score_spliced(e1c + e2c, profile, median_len)
                     if ok and sup >= _MIN_SUPPORT:
-                        cand = (sup, -(g - (e2e - d)), (g, e1e), d)
+                        cand = (_on_groupii_motif(rc(genome_seq[g - 5:g]), acceptor[d]),
+                                sup, -(g - (e2e - d)), (g, e1e), d)
                         if best is None or cand > best:
                             best = cand
 
     if best is None:
         return False
 
-    e1s, e1e = best[2]
-    d = best[3]
+    whole = genome_seq[e2s:e2e] if strand == 1 else rc(genome_seq[e2s:e2e])
+    ok, sup = _score_spliced(whole, profile, median_len)
+    if ok and sup >= best[1]:                                   # no intron to recover
+        return False
+
+    e1s, e1e = best[3]
+    d = best[4]
     exon2 = (e2s + d, e2e) if strand == 1 else (e2s, e2e - d)
     feat.exons = sorted([(e1s, e1e), exon2])
     feat.start = min(e1s, exon2[0])
