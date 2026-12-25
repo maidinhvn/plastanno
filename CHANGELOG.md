@@ -8,6 +8,42 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.1.3] — 2026-12-25
+
+Exon boundaries of ycf3 and petB, and false introns in petB, petD and rpl16. The other
+genes, the commands, the options and the reference database are those of 3.1.2 (no
+`fetch-db` needed after upgrading).
+
+How it was checked: on 1,000 development genomes that had not been used to make the
+change. The protein equals the one in GenBank at 768 of 989 ycf3 loci (599 with 3.1.2) and
+774 of 992 petB loci (687 with 3.1.2), and no locus that agreed before was lost. On 100 of
+them the whole program was run with both versions, and no other gene differed. The criteria
+were fixed before the run; one of them, on the test script itself, was met only after the
+script had been corrected.
+
+### Fixed
+
+- **ycf3: the first intron was placed two bases downstream of its conserved ends** in most
+  genomes. The protein stayed the same in most of them; in the others it had one residue
+  too many, or five or six too few. The alignment had placed the intron correctly. The
+  refinement step then moved it, because some of its reference exons, and the table of
+  expected exon lengths, carried the shift. They are replaced, and ycf3 now keeps the start
+  and stop it came in with, as rpl2 does.
+- **petB: the first exon had 8 bp instead of 6 in some genomes,** among them all 67 Rosaceae
+  and all 8 Urticaceae tested. In most of these the protein lacked one residue, the lysine
+  of MSKIYDW. When the short first exon of petB, petD or rpl16 is recovered, an intron with
+  the conserved ends of group II introns (GTGYG...AY) is now preferred.
+- **petB, petD and rpl16 without an intron no longer get a false one.** This concerns some
+  algae and a few flowering plants.
+
+The flags did not warn of these errors: almost all of the wrong calls were HIGH or
+MEDIUM. **If you have annotations made with an earlier version, run the genome again, or
+check ycf3 and petB.**
+
+### Known limitations
+
+Those of 3.1.0 remain.
+
 ## [3.1.2] — 2026-12-24
 
 A new circular map. The annotation is that of 3.1.1: the same commands, options and

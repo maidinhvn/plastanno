@@ -134,7 +134,7 @@ is no self-update command:
 conda activate plastanno
 conda update -c conda-forge -c bioconda plastanno     # to the newest release
 # or pin an exact release:
-conda install -c conda-forge -c bioconda plastanno=3.1.2
+conda install -c conda-forge -c bioconda plastanno=3.1.3
 ```
 
 Check what you are actually running (report this when asking for support, and

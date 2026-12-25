@@ -1,6 +1,6 @@
 # Plastanno architecture
 
-Current as of 3.1.2. Where this document and the code disagree, the code is
+Current as of 3.1.3. Where this document and the code disagree, the code is
 right — the previous version of this file described the pre-3.0.0 scoring and
 was three months stale.
 
