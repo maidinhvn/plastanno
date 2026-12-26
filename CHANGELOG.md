@@ -23,7 +23,7 @@ nothing about its accuracy on new ones.
 
 ### Changed
 
-- **About four times faster:** a median of 45 to 51 s per genome (two runs over the 718)
+- **About four times faster:** a median of 44 to 51 s per genome (four runs over the 718)
   instead of 182 s, with the same memory. tRNAscan-SE used to read the whole genome twice; it now reads only the 100 bp around
   each tRNA already found. The Exonerate searches of different genes run side by side when
   `--threads` is above 1.
@@ -48,7 +48,7 @@ nothing about its accuracy on new ones.
   ndhB, and also infA, ycf4 and rps18.
   In ycf1, a GTG or ACG start gives way to an ATG up to ten codons further on. petN starts at the
   ATG of its conserved MDIVSLAW, not two or three codons before it. NCBI's
-  validator rejected 517 CDS of the 718 genomes with 3.1.0, and 446 with this version.
+  validator rejected 517 CDS of the 718 genomes with 3.1.0, and 428 with this version.
 
 ### Known limitations
 
