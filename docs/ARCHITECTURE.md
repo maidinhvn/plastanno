@@ -1,6 +1,6 @@
 # Plastanno architecture
 
-Current as of 3.1.3. Where this document and the code disagree, the code is
+Current as of 3.2.0. Where this document and the code disagree, the code is
 right — the previous version of this file described the pre-3.0.0 scoring and
 was three months stale.
 
@@ -13,12 +13,12 @@ that file are the authoritative numbering.
 |---|---|---|
 | 1 | `pipeline` | read a single plastome record from FASTA |
 | 2 | `identify/ir_detector` | self-BLASTN (word size 11; retried once at 28 when it exceeds 300 s); longest minus-strand HSP ≥ 10 kb → `{LSC, IRb, SSC, IRa}`. Returns `None` for IR-lacking plastomes, and the whole genome is then one `LSC` region; the same when both searches exceed the limit, with a warning in the `.report` |
-| 3 | `identify/closest_rel` | BLAST against `blast_db/genus_reps`; ranked neighbours for the tRNA search |
-| 4A | `identify/engine_a` | Exonerate `protein2genome` per gene against `protein_db/`, both IR copies for IR genes; a gene whose catalog region gives no hit reaching 0.6× its expected length is also searched in IRb and IRa, and those hits carry an `[IR search]` note; rRNA via BLAST → `s_ref` |
+| 3 | `identify/closest_rel` | BLAST against `blast_db/genus_reps` (2,899 genomes); the ten best go into the report and set the order in which Engine A tries the reference proteins, see below |
+| 4A | `identify/engine_a` | Exonerate `protein2genome` per gene against `protein_db/`, both IR copies for IR genes; a gene whose catalog region gives no hit reaching 0.6× its expected length is also searched in IRb and IRa, and those hits carry an `[IR search]` note; rRNA via BLAST, the ends of rrn16 and rrn4.5 then set on their conserved first and last bases (`anchor_rrna_ends`) → `s_ref`. Genes are searched side by side, one thread each |
 | 4B | `identify/engine_b` | 6-frame translation → `hmmsearch` (CDS); ARAGORN + tRNAscan-SE + BLAST (tRNA); BLAST (rRNA) → `s_model` |
 | 5 | `core/reconcile` | candidate selection — see below |
 | 6 | `annotate/special_cases` | CAU disambiguation, *rps12* trans-splicing, short first exons, internal-stop QC |
-| 6b | `annotate/refine_splice`, `identify/trna_hybrid`, `identify/intron_refine` | boundary refinement. `refine_all` runs, in order: exon-panel junctions of multi-exon CDS (a gene marked `keep_ends`, rpl2, keeps its ends); the terminal stop (trim a short read-through, complete a truncated 3' end; `[3' completed]`); the start codon (move a start that is not a start codon to the best-supported one nearby; `[start moved]`). Then intron-free tRNA ends and intron-bearing tRNA exons |
+| 6b | `annotate/refine_splice`, `identify/trna_hybrid`, `identify/intron_refine` | boundary refinement. `refine_all` runs, in order: exon-panel junctions of multi-exon CDS (a gene marked `keep_ends`, rpl2, keeps its ends); the terminal stop (trim a short read-through, complete a truncated 3' end; `[3' completed]`); the start codon (move a start that is not a start codon to the best-supported one nearby; `[start moved]`). `special_cases.settle_start` then corrects the start of complete single-exon CDS (a codon that starts nothing gives way to the nearest in-frame ATG; ycf1 GTG or ACG to an ATG within ten codons). Then intron-free tRNA ends, from tRNAscan-SE run on windows of 100 bp each side of the known tRNAs (`run_trnascan_windows`), the G at position −1 of trnH (`include_his_g1`), and intron-bearing tRNA exons, with the junction set so that the anticodon stem folds (`_settle_junction`) |
 | 6c | `core/finalize`, `core/reconcile` | `finalize_qc` (which also marks an ACG start for the RNA-editing exception; a GTG start is not marked), `revoke_implausible_rescues`, CDS products from the catalog, then `submission_check`: a CDS that would fail NCBI validation, or that carries one of the three repair notes, is NEEDS_REVIEW (`[submission]`) |
 | 7 | `output/writers` | `.gb .gff3 .tbl .faa .ffn .frn .report .provenance.json .trna_alternatives.tsv` |
 
@@ -111,6 +111,12 @@ Two caveats that have each cost debugging time:
 - **`gene_catalog.json` exists twice.** `paths.config_dir()` prefers the packaged
   `plastanno/data/gene_catalog.json` and falls back to `database/gene_catalog.json`
   only if that is absent. Edits to the latter are inert while the former exists.
+- **The closest relatives matter little.** Engine A tries at most five proteins per gene. Those
+  of a close relative go first, but the proteins come from 587 genomes and the relatives from
+  2,899: in 662 of 718 angiosperm genomes none of the first five relatives had a protein there,
+  and the first five of each file were used. Choosing the proteins nearest to the genome
+  instead was measured and rejected (2026-12-26): exact CDS +1.25 points in non-angiosperms,
+  −0.32 in angiosperms, and more CDS rejected by NCBI's validator.
 - **The tRNA tiers do not engage.** `closest_rel` reads taxonomy from
   `database/splits/train.csv`, which is not shipped, so the genus and family tiers
   are skipped and everything uses `global`. Restoring the file was measured and

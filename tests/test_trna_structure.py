@@ -1,7 +1,7 @@
 """Two tRNA boundaries that are decided by the structure of the tRNA.
 
 1. trnI-GAU: the junction that leaves a 7-nt anticodon loop closed by five pairs, not the
-   exon length that most of the sampled donors carry. Until 3.1.3 one and the same sequence was
+   exon length that most of the sampled donors carry. Before 3.2.0 one and the same sequence was
    cut after 37 or after 42 bases.
 2. trnH-GUG: the 5' end takes in the encoded G at position -1, once, and only when it is there.
 """

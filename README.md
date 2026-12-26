@@ -31,7 +31,9 @@ A 7-step pipeline (`plastanno/pipeline.py`):
 2. **IR detection** (`identify/ir_detector.py`) — self-BLASTN; the longest
    minus-strand HSP ≥ 10 kb defines the inverted-repeat pair → `{LSC, IRb, SSC, IRa}`.
 3. **Closest relatives** (`identify/closest_rel.py`) — BLAST against genus
-   representatives, ranked, for the tRNA search.
+   representatives. The list goes into the report. It also decides which reference
+   proteins Engine A tries first, when a relative has proteins in the database; most
+   do not, and the usual five are then tried. No annotation is copied from a relative.
 4. **Two engines, in parallel:**
    - **Engine A — reference-based** (`identify/engine_a.py`): Exonerate
      `protein2genome` per gene (IR genes searched in both copies); rRNA via BLAST.
@@ -134,7 +136,7 @@ is no self-update command:
 conda activate plastanno
 conda update -c conda-forge -c bioconda plastanno     # to the newest release
 # or pin an exact release:
-conda install -c conda-forge -c bioconda plastanno=3.1.3
+conda install -c conda-forge -c bioconda plastanno=3.2.0
 ```
 
 Check what you are actually running (report this when asking for support, and
@@ -405,12 +407,11 @@ paired. None of them comes from the contaminated held-out set, and none ranks
 Plastanno against another tool. What needs the independent review is the overall
 figure and the cross-tool comparison, not these.
 
-**Runtime is a deliberate trade.** The original target was < 60 s per genome and
-the 3.0.0 defaults do not meet it: `--trna-mode hybrid` and `--intron-mode
-glocal` buy tRNA boundary accuracy at the cost of several times the runtime.
-Setting both to `legacy` returns roughly the old speed and the old boundaries.
-Exonerate does not scale with threads, so batch work is best parallelised across
-genomes rather than within one.
+**Runtime.** One genome takes about 45 s with two threads (median of 718 angiosperm
+plastomes, 16 at a time on a shared server); 3.1.0 took about 180 s in the same setting.
+tRNAscan-SE now reads only the surroundings of the tRNAs that were found, and the
+Exonerate searches of different genes run side by side when `--threads` is above 1.
+For many genomes, running several at a time still gains more than adding threads to one.
 
 ## Citation
 

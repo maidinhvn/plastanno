@@ -8,7 +8,46 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
-## [3.1.3] — 2026-12-25
+## [3.2.0] — 2026-12-26
+
+Faster, and more exact ends for tRNA, rRNA and CDS. The commands, the options and the
+reference database are those of 3.1.2 (no `fetch-db` needed after upgrading). This version
+includes the corrections listed under 3.1.3, which was not released on its own.
+
+How it was checked: each change was measured on development genomes, and the whole program
+was then run on the 718 angiosperm plastomes on which 3.1.0 had been evaluated, against
+criteria fixed before the run. One criterion failed: a rule for the starts of rpoC2 and accD
+made both genes worse, and it was removed. Those 718 genomes guided this version, so they say
+nothing about its accuracy on new ones.
+
+### Changed
+
+- **About four times faster:** a median of 45 s per genome instead of 182 s, with the same
+  memory. tRNAscan-SE used to read the whole genome twice; it now reads only the 100 bp around
+  each tRNA already found. The Exonerate searches of different genes run side by side when
+  `--threads` is above 1.
+
+### Fixed
+
+- **trnI-GAU and trnV-UAC: the intron is placed so that the anticodon stem can fold.** The
+  same sequence used to be split differently from genome to genome. GenBank records are divided
+  on this junction, so an older record may differ from Plastanno by a few bases here.
+- **trnH-GUG includes the G at position −1,** which is encoded in the gene and stays in the
+  mature tRNA (Burkard and Söll 1988, J Biol Chem 263:9578).
+- **rrn16 and rrn4.5 begin and end on their conserved bases,** and no longer where the
+  alignment with one reference stopped.
+- **The two copies of a tRNA in the inverted repeat always have the same length.**
+- **Start codons of single-exon CDS.** A first codon that cannot start the gene (TTT, AAA,
+  ATT...) is replaced by the nearest ATG in frame; this mostly concerns rps18, rpl22 and infA.
+  In ycf1, a GTG or ACG start gives way to an ATG up to ten codons further on. NCBI's
+  validator rejected 517 CDS of the 718 genomes with 3.1.0, and 446 with this version.
+
+### Known limitations
+
+Those of 3.1.0 remain. In ferns and other non-angiosperms, start codons are still the weakest
+part: check the CDS that are flagged.
+
+## [3.1.3] — 2026-12-25 (not released; part of 3.2.0)
 
 Exon boundaries of ycf3 and petB, and false introns in petB, petD and rpl16. The other
 genes, the commands, the options and the reference database are those of 3.1.2 (no
