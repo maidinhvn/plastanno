@@ -17,13 +17,14 @@ includes the corrections listed under 3.1.3, which was not released on its own.
 How it was checked: each change was measured on development genomes, and the whole program
 was then run on the 718 angiosperm plastomes on which 3.1.0 had been evaluated, against
 criteria fixed before the run. One criterion failed: a rule for the starts of rpoC2 and accD
-made both genes worse, and it was removed. Those 718 genomes guided this version, so they say
+made both genes worse, and it was removed; the final code was then run on all 718 again.
+Those 718 genomes guided this version, so they say
 nothing about its accuracy on new ones.
 
 ### Changed
 
-- **About four times faster:** a median of 45 s per genome instead of 182 s, with the same
-  memory. tRNAscan-SE used to read the whole genome twice; it now reads only the 100 bp around
+- **About four times faster:** a median of 45 to 51 s per genome (two runs over the 718)
+  instead of 182 s, with the same memory. tRNAscan-SE used to read the whole genome twice; it now reads only the 100 bp around
   each tRNA already found. The Exonerate searches of different genes run side by side when
   `--threads` is above 1.
 
@@ -38,7 +39,7 @@ nothing about its accuracy on new ones.
   alignment with one reference stopped.
 - **The two copies of a tRNA in the inverted repeat always have the same length.**
 - **Start codons of single-exon CDS.** A first codon that cannot start the gene (TTT, AAA,
-  ATT...) is replaced by the nearest ATG in frame; this mostly concerns rps18, rpl22 and infA.
+  ATT...) is replaced by the nearest ATG in frame; this mostly concerns rpl22, and also infA, ycf4 and rps18.
   In ycf1, a GTG or ACG start gives way to an ATG up to ten codons further on. NCBI's
   validator rejected 517 CDS of the 718 genomes with 3.1.0, and 446 with this version.
 

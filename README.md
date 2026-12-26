@@ -407,7 +407,7 @@ paired. None of them comes from the contaminated held-out set, and none ranks
 Plastanno against another tool. What needs the independent review is the overall
 figure and the cross-tool comparison, not these.
 
-**Runtime.** One genome takes about 45 s with two threads (median of 718 angiosperm
+**Runtime.** One genome takes about 45 to 50 s with two threads (median of 718 angiosperm
 plastomes, 16 at a time on a shared server); 3.1.0 took about 180 s in the same setting.
 tRNAscan-SE now reads only the surroundings of the tRNAs that were found, and the
 Exonerate searches of different genes run side by side when `--threads` is above 1.
