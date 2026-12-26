@@ -101,7 +101,7 @@ calls = []
 real_recon, real_region = SC._reconstruct_rps12_copy, None
 import plastanno.identify.engine_a as _EA_mod
 
-def fake_recon(genome, exon1, ir_strand, exon2_start_g, refs):
+def fake_recon(genome, exon1, ir_strand, exon2_start_g, refs, cache=None):
     calls.append({"exon1": exon1, "anchor": exon2_start_g})
     return None                            # selection is what is under test
 

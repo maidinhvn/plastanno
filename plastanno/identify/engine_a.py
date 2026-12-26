@@ -559,9 +559,10 @@ def run_engine_a(
     # 1. CDS annotation
     from pathlib import Path
     prot_dir = Path(protein_db)
-    for gene_fa in sorted(prot_dir.glob("*.fasta")):
-        gene_name = gene_fa.stem
-        hits = run_exonerate_gene(
+    genes = [p.stem for p in sorted(prot_dir.glob("*.fasta"))]
+
+    def one(gene_name):
+        return run_exonerate_gene(
             genome_seq   = genome_seq,
             gene_name    = gene_name,
             protein_db   = protein_db,
@@ -571,6 +572,12 @@ def run_engine_a(
             ref_proteins = ref_proteins,
             relatives    = relatives,
         )
-        features.extend(hits)
+
+    # Exonerate runs on one core, and the genes are independent of each other: they are
+    # searched side by side. map() returns them in gene order, whatever finishes first.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, int(threads or 1))) as pool:
+        for hits in pool.map(one, genes):
+            features.extend(hits)
 
     return features

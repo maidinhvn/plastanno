@@ -241,12 +241,17 @@ def _placements(window, donors):
     return out
 
 
+def _voters(placements):
+    """The better-scoring half of the placements."""
+    ranked = sorted(placements, key=lambda p: -p[0])
+    return ranked[:max(3, int(len(ranked) * VOTE_FRACTION))]
+
+
 def _vote(placements):
     """Per-coordinate mode over the better-scoring half of the placements."""
     if not placements:
         return None
-    ranked = sorted(placements, key=lambda p: -p[0])
-    keep = ranked[:max(3, int(len(ranked) * VOTE_FRACTION))]
+    keep = _voters(placements)
     coords = []
     for j in range(4):
         c = Counter((p[1] if j < 2 else p[2])[j % 2] for p in keep)
@@ -255,6 +260,57 @@ def _vote(placements):
     if not (s1 < t1 < s2 < t2):
         return None
     return [(s1, t1), (s2, t2)]
+
+
+# In these five the intron interrupts the anticodon loop; in trnG-UCC it is in the D arm.
+LOOP_INTRON_GENES = frozenset(("trnA-UGC", "trnI-GAU", "trnL-UAA", "trnK-UUU", "trnV-UAC"))
+_PAIRS = frozenset(("GC", "CG", "AT", "TA", "GT", "TG"))
+
+
+def _anticodon_stem(e1, e2, anticodon):
+    """Base pairs, 0 to 5, that close a 7-nt anticodon loop once the exons are joined.
+
+    The anticodon is positions 3 to 5 of the loop, and the loop must hold the junction.
+    """
+    rna, cut = e1 + e2, len(e1)
+    best = 0
+    for i in range(max(7, cut - 7), min(cut + 3, len(rna) - 9)):
+        if rna[i:i + 3] == anticodon:
+            left, right = rna[i - 7:i - 2], rna[i + 5:i + 10]
+            best = max(best, sum(a + b in _PAIRS for a, b in zip(left, reversed(right))))
+    return best
+
+
+def _settle_junction(vote, placements, window, strand, gene):
+    """Among the junctions the donors propose, the one that folds into a tRNA.
+
+    The donors disagree on trnI-GAU: the same sequence was cut after 37 or after 42 bases,
+    whichever length the sampled donors happened to carry more often. Only one of them
+    leaves an anticodon arm with five pairs and a loop of seven. The vote still decides the
+    outer ends, and the junction too when no proposal folds better than the voted one.
+    """
+    if vote is None or gene not in LOOP_INTRON_GENES:
+        return vote
+    anticodon = gene.split("-")[1].replace("U", "T")
+    (s1, t1), (s2, t2) = vote
+    left = Counter(p[1][1] for p in placements)
+    right = Counter(p[2][0] for p in placements)
+
+    def pairs(a, b):
+        x, y = window[s1:a], window[b:t2]
+        return _anticodon_stem(x, y, anticodon) if strand == 1 \
+            else _anticodon_stem(_rc(y), _rc(x), anticodon)
+
+    options = [(pairs(a, b), left[a] + right[b], -abs(a - t1) - abs(b - s2), a, b)
+               for a in left for b in right
+               if s1 < a < b < t2 and MIN_INTRON <= b - a <= MAX_INTRON
+               and MIN_SPLICED <= (a - s1) + (t2 - b) <= MAX_SPLICED]
+    if not options:
+        return vote
+    best = max(options)
+    if best[0] <= pairs(t1, s2):
+        return vote
+    return [(s1, best[3]), (best[4], t2)]
 
 
 def _sample(pool, n):
@@ -313,7 +369,9 @@ def refine_intron_trna(trnas, genome_seq, exon_db, glen, diagnostics=None):
         if hi - lo < MIN_SPLICED:
             continue
 
-        v = _vote(_placements(g[lo:hi], _sample(pool, N_DONORS)))
+        window = g[lo:hi]
+        placed = _placements(window, _sample(pool, N_DONORS))
+        v = _settle_junction(_vote(placed), placed, window, f.strand, gene)
         if v is None:
             no_vote += 1
             continue

@@ -205,7 +205,7 @@ def _coding_of(genome, s, e, strand, genome_len=None):
     return _rc(seq) if strand == -1 else seq
 
 
-def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs):
+def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache=None):
     """Reconstruct exon2 + exon3 of one IR copy of trans-spliced rps12.
 
     exon1 (5' exon, in the LSC) is fixed. Anchored on the exon2 start (from an
@@ -249,6 +249,12 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs):
         reverse=True,
     )[:2]
     vlen = len(view)
+    # Both IR copies normally give the same view; the second one is then already solved.
+    key = (view, e1c)
+    if cache is not None and key in cache:
+        best = cache[key]
+        return best and (best[0], tomap(*best[1]), tomap(*best[2]))
+    matchers = [difflib.SequenceMatcher(None, "", r, autojunk=False) for r in cand_refs]
     best = None
     for s2 in range(max(0, a0 - 12), a0 + 13, 3):
         for e2 in range(s2 + 195, min(vlen - 2, s2 + 285)):
@@ -267,11 +273,19 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs):
                     if prot[:1] != "M" or "*" in prot[:-1] or not prot.endswith("*"):
                         continue
                     core = prot[:-1]
-                    idn = max(difflib.SequenceMatcher(None, core, r, autojunk=False).ratio()
-                              for r in cand_refs)
-                    if idn >= 0.85 and (best is None or idn > best[0]):
-                        best = (idn, tomap(s2, e2), tomap(a3, e3))
-    return best
+                    # quick_ratio is an upper bound of ratio and much cheaper, so a protein
+                    # that cannot win is not aligned. The result is the same.
+                    for m in matchers:
+                        m.set_seq1(core)
+                        bound = m.quick_ratio()
+                        if bound < 0.85 or (best is not None and bound <= best[0]):
+                            continue
+                        idn = m.ratio()
+                        if idn >= 0.85 and (best is None or idn > best[0]):
+                            best = (idn, (s2, e2), (a3, e3))
+    if cache is not None:
+        cache[key] = best
+    return best and (best[0], tomap(*best[1]), tomap(*best[2]))
 
 
 def _load_rps12_refs(protein_db):
@@ -377,6 +391,7 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
     _regions = [(r, ir_boundaries[r]) for r in ("IRb", "IRa") if ir_boundaries.get(r)]
     if not _regions:
         _regions = [("whole", (0, glen or len(genome_seq)))]
+    solved = {}
     for region, coords in _regions:
         hits = run_exonerate_region(genome_seq, rep, "rps12", "rps12_ref",
                                     coords[0], coords[1], genome_len=glen)
@@ -400,7 +415,7 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
                 _coords.extract(genome_seq, h, glen).encode()).hexdigest(),
             model=lambda h: (h.start, h.end, h.strand))
         anchor = hit.start if hit.strand == 1 else hit.end
-        res = _reconstruct_rps12_copy(genome_seq, exon1, hit.strand, anchor, refs)
+        res = _reconstruct_rps12_copy(genome_seq, exon1, hit.strand, anchor, refs, solved)
         if not res:
             continue
         idn, e2, e3 = res

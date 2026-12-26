@@ -74,7 +74,7 @@ _LINE = re.compile(
     r"^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+([0-9.]+)")
 
 
-def _parse(path, glen, shift):
+def _parse(path, glen, shift, only=None):
     """tRNAscan-SE tabular output -> [dict]. `shift` un-rotates the coordinates.
 
     A position q in a frame rotated left by `shift` sat at (q + shift) % glen in
@@ -89,6 +89,8 @@ def _parse(path, glen, shift):
         if not m:
             continue
         _seq, _n, b, e, aa, codon, ib, ie, score = m.groups()
+        if only is not None and _seq != only:
+            continue
         b, e, ib, ie = int(b), int(e), int(ib), int(ie)
         strand = -1 if b > e else 1
         lo, hi = (b, e) if b <= e else (e, b)
@@ -122,11 +124,16 @@ def _parse(path, glen, shift):
 def _run_once(seq, tag):
     fa = tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False)
     out = fa.name + ".%s.out" % tag
+    fa.write(">query\n%s\n" % seq)
+    fa.close()
+    _trnascan(fa.name, out, tag)
+    return out, fa.name
+
+
+def _trnascan(fasta, out, tag):
     try:
-        fa.write(">query\n%s\n" % seq)
-        fa.close()
         r = subprocess.run(
-            ["tRNAscan-SE"] + list(TRNASCAN_ARGS) + ["-q", "-o", out, fa.name],
+            ["tRNAscan-SE"] + list(TRNASCAN_ARGS) + ["-q", "-o", out, fasta],
             capture_output=True, text=True, timeout=TRNASCAN_TIMEOUT)
         if r.returncode != 0:
             raise TrnascanUnavailable(
@@ -135,7 +142,6 @@ def _run_once(seq, tag):
         if not os.path.exists(out):
             raise TrnascanUnavailable(
                 "tRNAscan-SE produced no output file on the %s frame" % tag)
-        return out, fa.name
     except subprocess.TimeoutExpired:
         raise TrnascanUnavailable(
             "tRNAscan-SE timed out after %d s on the %s frame" % (TRNASCAN_TIMEOUT, tag))
@@ -187,9 +193,15 @@ def run_trnascan_circular(genome_seq):
             except OSError:
                 pass
 
-    # Deduplicate by circular position, strand and reciprocal overlap. A locus
-    # seen in both frames is kept once, preferring the call that sits wholly
-    # inside its own frame: the other one was cut by the sequence end.
+    return _one_per_locus(hits, glen)
+
+
+def _one_per_locus(hits, glen):
+    """Deduplicate by circular position, strand and reciprocal overlap.
+
+    A locus seen in both frames is kept once, preferring the call that sits wholly
+    inside its own frame: the other one was cut by the sequence end.
+    """
     hits.sort(key=lambda h: (h["touches_cut"], -h["score"]))
     kept = []
     for h in hits:
@@ -200,6 +212,82 @@ def run_trnascan_circular(genome_seq):
         if twin is None:
             kept.append(h)
     return kept
+
+
+SCAN_FLANK = 100                  # bases read each side of a known tRNA
+
+
+def _rc(seq):
+    return seq[::-1].translate(str.maketrans("ACGTUacgtu", "TGCAAtgcaa"))
+
+
+def run_trnascan_windows(genome_seq, features, flank=SCAN_FLANK):
+    """tRNAscan-SE over the known intron-free tRNAs only, not the whole genome.
+
+    apply_trnascan_geometry takes boundaries for loci that are already in the
+    inventory and ignores every other call, so scanning the rest of the genome,
+    twice, bought nothing and took more than half of a run. The calls inside these
+    windows are the ones the whole-genome scan makes (tests/test_trna_windows.py,
+    and byte-identical annotation on development genomes, parked/release_3.2.0/).
+
+    Windows are read round the origin, so no rotated second scan is needed. The two
+    copies of an inverted-repeat tRNA are the same sequence, one the reverse
+    complement of the other; it is scanned once and the call is placed on both.
+
+    Returns the same [dict] as run_trnascan_circular and is fail-closed like it.
+    """
+    require_trnascan()
+    glen = len(genome_seq)
+    where = {}                              # sequence -> [(window, same strand?)]
+    for f in features:
+        if _is_multi_exon(f, glen):
+            continue
+        w = _coords.open_window(genome_seq, f.start, f.end, glen, buffer=flank)
+        flipped = _rc(w.seq)
+        if w.seq in where:
+            where[w.seq].append((w, True))
+        elif flipped in where:
+            where[flipped].append((w, False))
+        else:
+            where[w.seq] = [(w, True)]
+    if not where:
+        return []
+
+    seqs = list(where)
+    fa = tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False)
+    out = fa.name + ".windows.out"
+    try:
+        for i, s in enumerate(seqs):
+            fa.write(">w%d\n%s\n" % (i, s))
+        fa.close()
+        _trnascan(fa.name, out, "window")
+        hits = []
+        for i, s in enumerate(seqs):
+            for h in _parse(out, len(s), 0, only="w%d" % i):
+                for w, same in where[s]:
+                    k = dict(h)
+                    k["arcs"] = _window_arcs(h["arcs"], w, same, len(s), glen)
+                    k["strand"] = h["strand"] if same else -h["strand"]
+                    k["touches_cut"] = False
+                    hits.append(k)
+    finally:
+        for p in (fa.name, out):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+    return _one_per_locus(hits, glen)
+
+
+def _window_arcs(arcs, window, same, wlen, glen):
+    """Window coordinates -> genome arcs; two arcs where the origin is crossed."""
+    placed = []
+    for s, e in arcs:
+        if not same:
+            s, e = wlen - e, wlen - s
+        a, b = (window.start + s) % glen, (window.start + e - 1) % glen + 1
+        placed += [(a, b)] if a < b else [(a, glen), (0, b)]
+    return sorted(placed)
 
 
 # ── geometry replacement over the legacy inventory ───────────────────────────
@@ -512,6 +600,49 @@ def apply_trnascan_geometry(base, trnascan, glen, diagnostics=None,
             f.notes.append("trnascan_call=none")
 
     return frozen + eligible
+
+
+# ── the extra 5' guanylate of tRNA-His ───────────────────────────────────────
+
+_WC = frozenset(("GC", "CG", "AT", "TA", "GT", "TG"))
+
+
+def include_his_g1(trnas, genome_seq):
+    """Start trnH one base earlier, at the G that is part of the mature tRNA.
+
+    Chloroplast tRNA-His carries an additional G at its 5' end that is encoded in the gene
+    and kept by RNase P (Burkard and Soll 1988, J Biol Chem 263:9578). It pairs with the
+    last base, C73, which gives an acceptor stem of eight pairs. Both detectors stop at
+    base 1. The base is added only when the call does start at base 1 (its first seven
+    bases pair with bases 72 to 66), the base before it is G and the last one is C.
+
+    Returns the number of features extended.
+    """
+    glen, done = len(genome_seq), 0
+    for f in trnas:
+        if not (getattr(f, "gene_name", "") or "").startswith("trnH") or _is_multi_exon(f, glen):
+            continue
+        rna = _coords.extract(genome_seq, f, glen).upper()
+        if len(rna) < 60 or rna[-1] != "C" \
+                or sum(rna[i] + rna[-2 - i] in _WC for i in range(7)) < 6:
+            continue
+        before = f.start - 1 if f.strand == 1 else f.end
+        if not 0 <= before < glen:          # the base lies across the origin: left alone
+            continue
+        base = genome_seq[before].upper()
+        if (base if f.strand == 1 else _rc(base)) != "G":
+            continue
+        old = (f.start, f.end)
+        if f.strand == 1:
+            f.start = before
+        else:
+            f.end = before + 1
+        if getattr(f, "exons", None):
+            f.exons = [(f.start if f.strand == 1 and s == old[0] else s,
+                        f.end if f.strand == -1 and e == old[1] else e) for s, e in f.exons]
+        f.notes.append("5' end includes the G at position -1 of tRNA-His")
+        done += 1
+    return done
 
 
 # ── where a name came from ───────────────────────────────────────────────────

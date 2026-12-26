@@ -249,8 +249,9 @@ def run(
     # check below is therefore a guard against a future edit breaking that
     # property, not evidence that it holds today.
     if trna_mode == "hybrid":
-        from .identify.trna_hybrid import (run_trnascan_circular,
-                                           apply_trnascan_geometry)
+        from .identify.trna_hybrid import (run_trnascan_windows,
+                                           apply_trnascan_geometry,
+                                           include_his_g1)
         from collections import Counter as _Counter
         print("\n[6b] tRNA boundaries from tRNAscan-SE (hybrid)...")
 
@@ -259,12 +260,15 @@ def run(
 
         before = _inv(annotations)
         trnas = [a for a in annotations if a.gene_type == "tRNA"]
-        ts_hits = run_trnascan_circular(genome_seq)
-        print(f"      tRNAscan-SE (circular, 2 frames): {len(ts_hits)} tRNAs")
+        ts_hits = run_trnascan_windows(genome_seq, trnas)
+        print(f"      tRNAscan-SE (around the known tRNAs): {len(ts_hits)} tRNAs")
         diag = []
         apply_trnascan_geometry(trnas, ts_hits, genome_len, diagnostics=diag)
         for d in diag:
             print(f"      [hybrid] {d}")
+        n_his = include_his_g1(trnas, genome_seq)
+        if n_his:
+            print(f"      tRNA-His: 5' end moved to the encoded G-1 ({n_his})")
         after = _inv(annotations)
         if before != after:
             raise RuntimeError(
