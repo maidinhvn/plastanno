@@ -111,10 +111,11 @@ Two caveats that have each cost debugging time:
 - **`gene_catalog.json` exists twice.** `paths.config_dir()` prefers the packaged
   `plastanno/data/gene_catalog.json` and falls back to `database/gene_catalog.json`
   only if that is absent. Edits to the latter are inert while the former exists.
-- **The closest relatives matter little.** Engine A tries at most five proteins per gene. Those
+- **The closest relatives matter outside the angiosperms.** Engine A tries at most five proteins per gene. Those
   of a close relative go first, but the proteins come from 587 genomes and the relatives from
   2,899: in 662 of 718 angiosperm genomes none of the first five relatives had a protein there,
-  and the first five of each file were used. Choosing the proteins nearest to the genome
+  and the first five of each file were used; in 35 of 37 other land plants one did. So the step
+  can be made cheaper, but not dropped. Choosing the proteins nearest to the genome
   instead was measured and rejected (2026-12-26): exact CDS +1.25 points in non-angiosperms,
   −0.32 in angiosperms, and more CDS rejected by NCBI's validator.
 - **The tRNA tiers do not engage.** `closest_rel` reads taxonomy from

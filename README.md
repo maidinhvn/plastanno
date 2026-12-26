@@ -32,8 +32,9 @@ A 7-step pipeline (`plastanno/pipeline.py`):
    minus-strand HSP ≥ 10 kb defines the inverted-repeat pair → `{LSC, IRb, SSC, IRa}`.
 3. **Closest relatives** (`identify/closest_rel.py`) — BLAST against genus
    representatives. The list goes into the report. It also decides which reference
-   proteins Engine A tries first, when a relative has proteins in the database; most
-   do not, and the usual five are then tried. No annotation is copied from a relative.
+   proteins Engine A tries first, when a relative has proteins in the database. That is
+   usual in ferns, gymnosperms and bryophytes and rare in angiosperms, where the same
+   five are then tried. No annotation is copied from a relative.
 4. **Two engines, in parallel:**
    - **Engine A — reference-based** (`identify/engine_a.py`): Exonerate
      `protein2genome` per gene (IR genes searched in both copies); rRNA via BLAST.
