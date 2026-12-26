@@ -261,9 +261,9 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
     matchers = [difflib.SequenceMatcher(None, "", r, autojunk=False) for r in cand_refs]
     best = None
     # First with the donor of a group II intron (GTGYG), then with any GT, which must then fit
-    # the reference clearly better. The hit may begin up to 18 bases early (see _load_rps12_refs).
+    # the reference clearly better. The hit often begins inside the intron, by up to 30 bases.
     margin = 0.0
-    for motif, s2 in [(m, s) for m in (True, False) for s in range(max(0, a0 - 12), a0 + 25, 3)]:
+    for motif, s2 in [(m, s) for m in (True, False) for s in range(max(0, a0 - 12), a0 + 40, 3)]:
         if not motif:
             margin = _MOTIF_MARGIN
             if best is not None and best[3] and best[0] + margin >= 1:

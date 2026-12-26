@@ -97,7 +97,7 @@ def recon(shift, st=1, donor=it, two=a2):
     else: r = S._reconstruct_rps12_copy(g, (e, e + 114, 1), 1, o + shift, [GOOD])
     return r is not None and [tuple(r[1]), tuple(r[2])] == want
 check("the test gene is 372 + 3 bases", len(nt) == 3 * len(GOOD) + 3)
-for sh in (0, 6, -18): check("exon 2 found from a hit %+d bases off" % sh, recon(sh))
+for sh in (0, 6, -18, -30): check("exon 2 found from a hit %+d bases off" % sh, recon(sh))
 check("exon 2 found on the other strand", recon(-18, -1))
 # A GT four bases on, with an exon 3 of its own that reads like the reference, against a real exon 3
 # with three residues changed: the protein of the wrong model is 0.01 closer to the reference.
