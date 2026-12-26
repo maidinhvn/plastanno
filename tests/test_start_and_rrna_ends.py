@@ -43,8 +43,9 @@ x = run("ndhC", "ATG", "ATG", "ATG"); check("an ATG start of another gene is lef
 x = run("ycf1", C, "GTG", "ATG"); check("ycf1: GTG gives way to the ATG after it", x == want(1, "ATG"), x)
 x = run("ycf1", "ATG", "GTG", C * 12); check("ycf1: GTG stays when no ATG follows", x == want(0, "GTG"), x)
 x = run("rps19", C, "GTG", "ATG"); check("rps19 keeps its GTG", x == want(0, "GTG"), x)
-x = run("rpoC2", "ATG" + C * 3, "ATG", C); check("rpoC2: the upstream one of two close ATGs", x == want(-4, "ATG"), x)
-x = run("rpoC2", "ATG" + C * 14, "ATG", C); check("rpoC2: not one far away", x == want(0, "ATG"), x)
+for g in ("rpoC2", "accD"):
+    x = run(g, "ATG" + C * 3, "ATG", C); check(g + ": of two close ATGs, the one found is kept", x == want(0, "ATG"), x)
+    x = run(g, "ATG" + C * 3, "ATA", C); check(g + ": a codon that starts nothing is still replaced", x == want(-4, "ATG"), x)
 x = run("rps18", "ATG", "TTT", C, pseudo=True); check("a pseudogene is left alone", x == want(0, "TTT"), x)
 
 print("2. rRNA ends")

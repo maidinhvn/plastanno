@@ -894,19 +894,20 @@ _NEAR_ATG = 30     # bp window for the nearest-ATG start fallback (divergent N-t
 
 
 _START_REACH = 60                 # codons searched each side for an ATG
-_UPSTREAM_ATG = {"rpoC2": 10, "accD": 20}   # codons
 
 
 def settle_start(feat, genome_seq):
     """Correct the start codon of a complete single-exon CDS. Returns the shift in codons.
 
-    Three rules, each measured on development genomes (parked/release_3.2.0/):
+    Two rules, each measured on development genomes (parked/release_3.2.0/):
     - A codon that does not start this gene (TTT, AAA, ATT...) is replaced by the nearest ATG
       in frame. GTG is left, a start in genetic code 11, and so is ACG, which RNA editing
       turns into AUG.
     - ycf1: GTG or ACG gives way to an ATG a few codons further on.
-    - rpoC2, accD: two ATGs lie close together, and which one was taken changed from genome to
-      genome; it is now the upstream one.
+
+    Two ATGs that lie close together (rpoC2, accD) are left as they were found. Always taking the
+    upstream one gained on the development genomes and lost on the 718 genomes of the 3.1.0
+    benchmark (rpoC2 511 -> 413, accD 565 -> 478 exact), so the rule was removed.
     """
     if feat.gene_type != "CDS" or getattr(feat, "is_pseudogene", False) \
             or _coords.biological_exon_count(feat.exons or [(feat.start, feat.end)], len(genome_seq)) != 1:
@@ -930,8 +931,6 @@ def settle_start(feat, genome_seq):
         shift = min(i for i in atg if 0 < i <= 10)
     elif first not in ("GTG", "ACG") and first not in _valid_starts(gene):
         shift = min(atg, key=lambda i: (abs(i), i)) if atg else 0
-    elif gene in _UPSTREAM_ATG and first == "ATG":
-        shift = min(i for i in atg if -_UPSTREAM_ATG[gene] <= i <= 0)
     if not shift or any(codon(i) in _STOPS for i in range(min(shift, 0), max(shift, 0))):
         return 0
     a, b, n = pad + 3 * shift, pad + span, len(view)
