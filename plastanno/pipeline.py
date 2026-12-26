@@ -231,6 +231,12 @@ def run(
     if n_refined:
         print(f"      Splice-site refined: {n_refined} multi-exon CDS")
 
+    # Last of the CDS steps, on the final reading frames and the final gene names.
+    from .annotate.special_cases import settle_start
+    n_start = [a.gene_name for a in annotations if settle_start(a, genome_seq)]
+    if n_start:
+        print("      Start codon corrected: %s" % ", ".join(sorted(n_start)))
+
     # ── Step 6b-ii: hybrid tRNA boundaries ────────────────────────────────────
     #
     # Placed HERE, after reconciliation and after the special cases, and not in

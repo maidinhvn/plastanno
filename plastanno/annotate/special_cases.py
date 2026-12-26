@@ -893,6 +893,56 @@ _ORF_PAD = 3500    # bp searched up/downstream when completing an ORF (covers yc
 _NEAR_ATG = 30     # bp window for the nearest-ATG start fallback (divergent N-termini)
 
 
+_START_REACH = 60                 # codons searched each side for an ATG
+_UPSTREAM_ATG = {"rpoC2": 10, "accD": 20}   # codons
+
+
+def settle_start(feat, genome_seq):
+    """Correct the start codon of a complete single-exon CDS. Returns the shift in codons.
+
+    Three rules, each measured on development genomes (parked/release_3.2.0/):
+    - A codon that does not start this gene (TTT, AAA, ATT...) is replaced by the nearest ATG
+      in frame. GTG is left, a start in genetic code 11, and so is ACG, which RNA editing
+      turns into AUG.
+    - ycf1: GTG or ACG gives way to an ATG a few codons further on.
+    - rpoC2, accD: two ATGs lie close together, and which one was taken changed from genome to
+      genome; it is now the upstream one.
+    """
+    if feat.gene_type != "CDS" or getattr(feat, "is_pseudogene", False) \
+            or _coords.biological_exon_count(feat.exons or [(feat.start, feat.end)], len(genome_seq)) != 1:
+        return 0
+    glen, gene = len(genome_seq), feat.gene_name
+    span = _coords.region_length(feat.start, feat.end, glen)
+    pad = 3 * _START_REACH
+    if span < 60 or span % 3 or span + 2 * pad >= glen:
+        return 0
+    win = _coords.open_window(genome_seq, feat.start, feat.end, glen, buffer=pad)
+    view = (win.seq if feat.strand == 1 else _rc(win.seq)).upper()
+    codon = lambda i: view[pad + 3 * i:pad + 3 * i + 3]
+    first = codon(0)
+    down = min(_START_REACH, span // 9)         # never gives up more than a third
+    lo = 0
+    while lo > -_START_REACH and codon(lo - 1) not in _STOPS:
+        lo -= 1
+    atg = [i for i in range(lo, down + 1) if codon(i) == "ATG"]
+    shift = 0
+    if gene == "ycf1" and first != "ATG" and any(0 < i <= 10 for i in atg):
+        shift = min(i for i in atg if 0 < i <= 10)
+    elif first not in ("GTG", "ACG") and first not in _valid_starts(gene):
+        shift = min(atg, key=lambda i: (abs(i), i)) if atg else 0
+    elif gene in _UPSTREAM_ATG and first == "ATG":
+        shift = min(i for i in atg if -_UPSTREAM_ATG[gene] <= i <= 0)
+    if not shift or any(codon(i) in _STOPS for i in range(min(shift, 0), max(shift, 0))):
+        return 0
+    a, b, n = pad + 3 * shift, pad + span, len(view)
+    feat.start, feat.end = win.interval(a, b) if feat.strand == 1 else win.interval(n - b, n - a)
+    if feat.exons:
+        feat.exons = [(feat.start, feat.end)] if feat.start < feat.end \
+            else [(0, feat.end), (feat.start, glen)]
+    feat.notes.append("start codon moved by %+d codon(s), %s to ATG" % (shift, first))
+    return shift
+
+
 def _complete_orf(feat, genome_seq, profile, median_len, refs):
     """Extend a truncated single-exon CDS toward its full ATG→stop ORF.
 

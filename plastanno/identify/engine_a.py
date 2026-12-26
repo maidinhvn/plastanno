@@ -349,6 +349,55 @@ def _rrna_rank(c):
     return (c["bitscore"], c["len_sum"], c.get("sid", ""))
 
 
+# First and last 20 bases of two tobacco rRNA genes (NC_001879.2).
+RRNA_ENDS = {
+    "rrn16" : ("TCTCATGGAGAGTTCGATCC", "GCGGCTGGATCACCTCCTTT"),
+    "rrn4.5": ("GAAGGTCACGGCGAGACGAG", "ACAGACCGGTAGACTTGAAC"),
+}
+RRNA_END_SHIFT = 12               # bases an end may move
+RRNA_END_MISMATCH = 4             # of 20
+
+
+def anchor_rrna_ends(feature, genome_seq):
+    """Put the ends of rrn16 and rrn4.5 where the conserved first and last bases are.
+
+    A call takes the ends of the one reference that aligns best, and the references do not
+    agree: the same rrn16 came out starting at TCTCATGG in one genome and one base earlier in
+    the next. The ends themselves are conserved, so they are looked for within a few bases of
+    the call. An end without a good match stays. rrn23 and rrn5 are left as they are: there it
+    did not help, and outside the flowering plants it did harm (parked/release_3.2.0/).
+    Returns the shifts (5', 3') in the direction of transcription.
+    """
+    ends = RRNA_ENDS.get(feature.gene_name)
+    if not ends:
+        return 0, 0
+    glen, pad = len(genome_seq), RRNA_END_SHIFT + 20
+    win = _coords.open_window(genome_seq, feature.start, feature.end, glen, buffer=pad)
+    n, plus = len(win.seq), feature.strand == 1
+    if n >= glen or n <= 2 * pad:
+        return 0, 0
+    seq = win.seq.upper() if plus else _revcomp(win.seq.upper())
+
+    def nearest(anchor, at):              # at: where the anchor would begin now
+        best = None
+        for d in range(-RRNA_END_SHIFT, RRNA_END_SHIFT + 1):
+            miss = sum(a != b for a, b in zip(seq[at + d:at + d + 20], anchor))
+            if miss <= RRNA_END_MISMATCH and (best is None or (miss, abs(d)) < best[0]):
+                best = ((miss, abs(d)), d)
+        return best[1] if best else 0
+
+    five, three = nearest(ends[0], pad), nearest(ends[1], n - pad - 20)
+    if five or three:
+        a, b = pad + five, n - pad + three
+        feature.start, feature.end = win.interval(a, b) if plus else win.interval(n - b, n - a)
+        feature.notes.append("rRNA ends set on the conserved terminal bases (%+d, %+d)" % (five, three))
+    return five, three
+
+
+def _revcomp(seq):
+    return seq[::-1].translate(str.maketrans("ACGTN", "TGCAN"))
+
+
 def detect_rrna(genome_seq, rrna_dbs, threads=4):
     """Detect rRNA genes using BLAST full-length databases.
 
@@ -500,6 +549,7 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
                         "%d reference alignments rank equally here (%s); one span "
                         "is reported and the rest recorded"
                         % (len(_alts) + 1, _amb))
+                anchor_rrna_ends(_f, genome_seq)
                 features.append(_f)
     finally:
         os.unlink(qfa)
