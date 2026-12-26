@@ -190,6 +190,10 @@ def normalize_names(annotations, ir_boundaries,
 _STOPS = ("TAA", "TAG", "TGA")
 
 
+_GROUP2_DONOR = re.compile("GTG[CT]G")
+_MOTIF_MARGIN = 0.02
+
+
 def _rc(s):
     return str(Seq(s).reverse_complement())
 
@@ -256,9 +260,16 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
         return best and (best[0], tomap(*best[1]), tomap(*best[2]))
     matchers = [difflib.SequenceMatcher(None, "", r, autojunk=False) for r in cand_refs]
     best = None
-    for s2 in range(max(0, a0 - 12), a0 + 13, 3):
+    # First with the donor of a group II intron (GTGYG), then with any GT, which must then fit
+    # the reference clearly better. The hit may begin up to 18 bases early (see _load_rps12_refs).
+    margin = 0.0
+    for motif, s2 in [(m, s) for m in (True, False) for s in range(max(0, a0 - 12), a0 + 25, 3)]:
+        if not motif:
+            margin = _MOTIF_MARGIN
+            if best is not None and best[3] and best[0] + margin >= 1:
+                break                                   # nothing can fit clearly better
         for e2 in range(s2 + 195, min(vlen - 2, s2 + 285)):
-            if view[e2:e2 + 2] != _DONOR:
+            if view[e2:e2 + 2] != _DONOR or (_GROUP2_DONOR.match(view, e2) is not None) != motif:
                 continue
             if "*" in _translate(e1c + view[s2:e2]):     # frame broken before exon3
                 continue
@@ -278,11 +289,12 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
                     for m in matchers:
                         m.set_seq1(core)
                         bound = m.quick_ratio()
-                        if bound < 0.85 or (best is not None and bound <= best[0]):
+                        if bound < 0.85 or (best is not None and bound <= best[0] + (0 if best[3] == motif else margin)):
                             continue
                         idn = m.ratio()
-                        if idn >= 0.85 and (best is None or idn > best[0]):
-                            best = (idn, (s2, e2), (a3, e3))
+                        if idn >= 0.85 and (best is None or idn > best[0]
+                                             + (0 if best[3] == motif else margin)):
+                            best = (idn, (s2, e2), (a3, e3), motif)
     if cache is not None:
         cache[key] = best
     return best and (best[0], tomap(*best[1]), tomap(*best[2]))
@@ -297,7 +309,12 @@ def _load_rps12_refs(protein_db):
         seqs = [str(r.seq).rstrip("*") for r in SeqIO.parse(str(p), "fasta")]
     except Exception:
         return []
-    return [s for s in seqs if len(s) >= 30]
+    seqs = [s for s in seqs if len(s) >= 30]
+    # Exon 1 codes for 38 residues and exon 2 starts three residues before PKKPN. In a few
+    # references residues are missing or added at that junction, and the exons built after them
+    # were 6 bp too short (grasses) or 18 bp too long.
+    whole = [s for s in seqs if re.match(".{41}P[KR]KPN", s)]
+    return whole or seqs
 
 
 def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
@@ -894,24 +911,66 @@ _NEAR_ATG = 30     # bp window for the nearest-ATG start fallback (divergent N-t
 
 
 _START_REACH = 60                 # codons searched each side for an ATG
+_PETN = re.compile("ATGGA[TC]AT")  # MDI, the first residues of petN
+
+
+def _settle_first_exon(feat, genome_seq):
+    """The first rule of settle_start for a gene with introns (ndhA, rpl2).
+
+    ATT or ATA three to six bases into ndhA, or AAA 66 bases into rpl2, was taken for the start
+    because the alignment with the reference protein began there.
+    """
+    from .refine_splice import _move_5p
+    if getattr(feat, "exon_strands", None):
+        return 0
+    glen, gene = len(genome_seq), feat.gene_name
+    s0, e0, st = _coords.transcript_parts(feat, glen)[0]
+    pad, span = 3 * _START_REACH, _coords.region_length(s0, e0, glen)
+    if span + 2 * pad >= glen:
+        return 0
+    win = _coords.open_window(genome_seq, s0, e0, glen, buffer=pad)
+    view = (win.seq if st == 1 else _rc(win.seq)).upper()
+    codon = lambda i: view[pad + 3 * i:pad + 3 * i + 3]
+    first, starts = codon(0), _valid_starts(gene)
+    if first in ("GTG", "ACG") or first in starts:
+        return 0
+    found = []
+    for step in (-1, 1):
+        reach = _START_REACH if step == -1 else min(_START_REACH, span // 9)
+        for k in range(1, reach + 1):
+            c = codon(step * k)
+            if c in _STOPS:
+                break
+            if c in starts:
+                found.append((k, step))
+                break
+    if not found:
+        return 0
+    shift = min(found)[0] * min(found)[1]
+    _move_5p(feat, genome_seq, -3 * shift)
+    feat.notes.append("start codon moved by %+d codon(s), %s to %s" % (shift, first, codon(shift)))
+    return shift
 
 
 def settle_start(feat, genome_seq):
-    """Correct the start codon of a complete single-exon CDS. Returns the shift in codons.
+    """Correct the start codon of a complete CDS. Returns the shift in codons.
 
-    Two rules, each measured on development genomes (parked/release_3.2.0/):
+    The rules were measured on development genomes (parked/release_3.2.0/):
     - A codon that does not start this gene (TTT, AAA, ATT...) is replaced by the nearest ATG
       in frame. GTG is left, a start in genetic code 11, and so is ACG, which RNA editing
       turns into AUG.
     - ycf1: GTG or ACG gives way to an ATG a few codons further on.
+    - petN: of two ATGs up to three codons apart, the second, where the conserved MDIVSLAW begins.
+    In a gene with introns only the first of these rules applies, to its first exon.
 
     Two ATGs that lie close together (rpoC2, accD) are left as they were found. Always taking the
     upstream one gained on the development genomes and lost on the 718 genomes of the 3.1.0
     benchmark (rpoC2 511 -> 413, accD 565 -> 478 exact), so the rule was removed.
     """
-    if feat.gene_type != "CDS" or getattr(feat, "is_pseudogene", False) \
-            or _coords.biological_exon_count(feat.exons or [(feat.start, feat.end)], len(genome_seq)) != 1:
+    if feat.gene_type != "CDS" or getattr(feat, "is_pseudogene", False):
         return 0
+    if _coords.biological_exon_count(feat.exons or [(feat.start, feat.end)], len(genome_seq)) != 1:
+        return _settle_first_exon(feat, genome_seq)
     glen, gene = len(genome_seq), feat.gene_name
     span = _coords.region_length(feat.start, feat.end, glen)
     pad = 3 * _START_REACH
@@ -929,6 +988,8 @@ def settle_start(feat, genome_seq):
     shift = 0
     if gene == "ycf1" and first != "ATG" and any(0 < i <= 10 for i in atg):
         shift = min(i for i in atg if 0 < i <= 10)
+    elif gene == "petN" and first == "ATG":
+        shift = next((i for i in (0, 1, 2, 3) if _PETN.match(view, pad + 3 * i)), 0)
     elif first not in ("GTG", "ACG") and first not in _valid_starts(gene):
         shift = min(atg, key=lambda i: (abs(i), i)) if atg else 0
     if not shift or any(codon(i) in _STOPS for i in range(min(shift, 0), max(shift, 0))):

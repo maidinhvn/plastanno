@@ -299,12 +299,18 @@ def run(
     # already in `annotations`. The guard below does not prove that; it catches
     # a future edit that breaks it.
     if intron_mode == "glocal":
-        from .identify.intron_refine import refine_intron_trna
+        from .identify.intron_refine import refine_intron_trna, recover_exon_pair
         from collections import Counter as _Counter2
         print("\n[6b-iii] intron-bearing tRNA boundaries (glocal exon vote)...")
 
         def _inv3(anns):
             return _Counter2((a.gene_name, a.gene_type, a.strand) for a in anns)
+
+        # This one may change a strand or drop a duplicate, so it runs before the guard.
+        diag0 = []
+        recover_exon_pair(annotations, genome_seq, EXON_DB, genome_len, diagnostics=diag0)
+        for d in diag0:
+            print(f"      [intron] {d}")
 
         before3 = _inv3(annotations)
         trnas3 = [a for a in annotations if a.gene_type == "tRNA"]

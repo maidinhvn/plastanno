@@ -38,9 +38,16 @@ nothing about its accuracy on new ones.
 - **rrn16 and rrn4.5 begin and end on their conserved bases,** and no longer where the
   alignment with one reference stopped.
 - **The two copies of a tRNA in the inverted repeat always have the same length.**
-- **Start codons of single-exon CDS.** A first codon that cannot start the gene (TTT, AAA,
-  ATT...) is replaced by the nearest ATG in frame; this mostly concerns rpl22, and also infA, ycf4 and rps18.
-  In ycf1, a GTG or ACG start gives way to an ATG up to ten codons further on. NCBI's
+- **trnG-UCC has both exons.** In about one genome in ten it was called as one piece on the wrong
+  strand, because one record of the reference set holds its reverse complement.
+- **rps12: exon 2 is no longer cut short in grasses,** where both ends lacked 6 bp, nor 18 bp too
+  long at the start in some Gentianales and legumes. Reference proteins with residues lost or added
+  at the junction of exons 1 and 2 are not used, and the donor GTGYG is preferred.
+- **Start codons of CDS.** A first codon that cannot start the gene (TTT, AAA,
+  ATT...) is replaced by the nearest ATG in frame, or ACG in rpl2; this mostly concerns rpl22, rpl2, ndhA and
+  ndhB, and also infA, ycf4 and rps18.
+  In ycf1, a GTG or ACG start gives way to an ATG up to ten codons further on. petN starts at the
+  ATG of its conserved MDIVSLAW, not two or three codons before it. NCBI's
   validator rejected 517 CDS of the 718 genomes with 3.1.0, and 446 with this version.
 
 ### Known limitations

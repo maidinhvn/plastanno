@@ -43,10 +43,13 @@ Measured, criteria locked first, in `benchmark_v3/intron_glocal/`: 18.7% ->
 every donor from the test genome's own genus gives 62.5%, so this is
 generalisation and not a near-self hit.
 """
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from Bio import Align
+
+from ..core import coords as _coords
 
 # The complete set. Plastid group II introns in tRNA occur in these genes and
 # no others, which is what makes this a closed catalogue rather than a de novo
@@ -400,3 +403,75 @@ def refine_intron_trna(trnas, genome_seq, exon_db, glen, diagnostics=None):
             parts.append("%d had no plausible exon pair" % no_vote)
         diag.append("; ".join(parts))
     return moved
+
+
+MIN_FIT = 1.6           # score per base, of 2.0, of the donors that place a recovered pair
+SURE_FIT = 1.9          # from here the ends of the intron are not asked for
+_INTRON_ENDS = re.compile("GTG[CT]G.*A[CT]$", re.S)
+
+
+def recover_exon_pair(annotations, genome_seq, exon_db, glen, diagnostics=None):
+    """Find both exons of an intron-bearing tRNA that was called as one piece.
+
+    One record of the reference sets holds the reverse complement of trnG-UCC. Exon 2 matched
+    it best in some genomes, which gave a call of one piece on the wrong strand, and the pair
+    itself was lost. Donor exons are placed on both strands around such a call; the pair is
+    taken when the donors fit well and the intron has the ends of a group II intron (GTGYG...AY),
+    or when they fit nearly base for base (GTGAG, for one, is the donor in Crassulaceae). A call
+    that a pair of the same gene already covers is dropped.
+
+    trnG-GCC has no intron in seed plants and is not touched. Returns (recovered, dropped).
+    """
+    g = str(genome_seq).upper()
+    donors_by_gene = load_donors(exon_db)
+    of = lambda f: canonical_gene(f.gene_name) if f.gene_type == "tRNA" else None
+    arcs = lambda f: list(f.exons or _coords.region_arcs(f.start, f.end, glen))
+    single = lambda f: _coords.biological_exon_count(arcs(f), glen) == 1
+    recovered, dropped = 0, []
+    for f in list(annotations):
+        gene = of(f)
+        if gene is None or gene == "trnG-GCC" or not single(f) or not donors_by_gene.get(gene):
+            continue
+        reach = MAX_INTRON if gene == "trnK-UUU" else 1300
+        if _coords.region_length(f.start, f.end, glen) + 2 * reach >= glen:
+            continue
+        win = _coords.open_window(g, f.start, f.end, glen, buffer=reach)
+        best = None
+        for strand in (1, -1):
+            view = win.seq if strand == 1 else _rc(win.seq)
+            placed = []
+            for _acc, a, b in _sample(donors_by_gene[gene], N_DONORS):
+                r = _pair_on_strand(view, a, b)
+                if r:
+                    placed.append((r[0] / float(len(a) + len(b)), r[1], r[2]))
+            pair = _vote(placed)
+            if pair is None:
+                continue
+            fit = sum(p[0] for p in _voters(placed)) / len(_voters(placed))
+            (s1, t1), (s2, t2) = pair
+            if (fit >= SURE_FIT or fit >= MIN_FIT and _INTRON_ENDS.match(view[t1:s2])) \
+                    and (best is None or fit > best[0]):
+                n = len(view)
+                best = (fit, strand, pair if strand == 1 else [(n - t2, n - s2), (n - t1, n - s1)])
+        if best is None:
+            continue
+        ivs = [win.interval(a, b) for a, b in best[2]]
+        if any(a > b for a, b in ivs) or ivs[0][0] > ivs[1][0]:      # an exon or the gene
+            continue                                                 # crosses the origin
+        if not any(min(b, e) > max(a, s) for a, b in ivs for s, e in arcs(f)):
+            continue                                                 # another copy, not this call
+        if any(o is not f and of(o) == gene and not single(o)
+               and any(min(b, e) > max(a, s) for a, b in ivs for s, e in arcs(o))
+               for o in annotations):
+            dropped.append(f)
+            annotations.remove(f)
+            continue
+        f.notes.append("both exons recovered; was one piece %d-%d(%s)"
+                       % (f.start, f.end, "+" if f.strand == 1 else "-"))
+        f.exons, f.strand, f.has_intron = ivs, best[1], True
+        f.start, f.end = ivs[0][0], ivs[1][1]
+        recovered += 1
+    if diagnostics is not None and (recovered or dropped):
+        diagnostics.append("%d intron-bearing tRNA called as one piece now have both exons; "
+                           "%d duplicate call(s) dropped" % (recovered, len(dropped)))
+    return recovered, dropped
