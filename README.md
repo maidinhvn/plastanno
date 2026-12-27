@@ -137,7 +137,7 @@ is no self-update command:
 conda activate plastanno
 conda update -c conda-forge -c bioconda plastanno     # to the newest release
 # or pin an exact release:
-conda install -c conda-forge -c bioconda plastanno=3.2.0
+conda install -c conda-forge -c bioconda plastanno=3.2.1
 ```
 
 Check what you are actually running (report this when asking for support, and
@@ -288,6 +288,8 @@ also carries `/mol_type="genomic DNA"` and `/organelle="plastid:chloroplast"`.
 
 Use `--prefix` to give each sample a short, unique id: it becomes the GenBank
 `LOCUS` name (which the format limits to 16 characters) and the output filenames.
+It is also the sequence name in the `.tbl`. `table2asn` matches that name with the header of the
+FASTA file: when the two differ, the run says so, and the header must be changed before submission.
 
 ### Worked example
 

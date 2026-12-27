@@ -39,6 +39,8 @@ import subprocess
 import tempfile
 from typing import Dict, Optional, Tuple
 
+from .external import run_tool
+
 
 class IRSearchTimeout(Exception):
     """The self-BLASTN of the IR search did not finish within its time limit."""
@@ -61,11 +63,11 @@ def _self_blastn(genome_seq: str, min_ir_len: int):
         # giving up. It is a retry only: genomes that finish keep their result.
         for word in _WORD_SIZES:
             try:
-                proc = subprocess.run(
+                proc = run_tool(
                     ["blastn", "-query", tmp.name, "-subject", tmp.name,
                      "-dust", "no", "-evalue", "1e-20", "-word_size", str(word),
                      "-outfmt", "6 qstart qend sstart send length pident sstrand"],
-                    capture_output=True, text=True, timeout=_BLAST_TIMEOUT,
+                    timeout=_BLAST_TIMEOUT,
                 )
                 break
             except subprocess.TimeoutExpired:

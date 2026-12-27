@@ -80,7 +80,7 @@ def _blast_exons(region, gene):
             ["blastn", "-task", "blastn-short", "-query", qf.name, "-db", _BDB,
              "-outfmt", "6 sseqid qstart qend sstart send slen bitscore", "-strand", "plus",
              "-word_size", "7", "-dust", "no", "-evalue", "1", "-max_target_seqs", "300"],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=600)
     except Exception as exc:                          # noqa: BLE001
         os.unlink(qf.name)
         return _panel_unavailable("blastn could not be run (%s: %s)" % (type(exc).__name__, exc))

@@ -8,6 +8,81 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.2.1] — 2026-12-27
+
+A correction release. The whole program was reviewed on 838 development genomes: every output was
+checked against rules that any annotation must satisfy, ten genomes were given in five
+equivalent forms, each external program was made to fail, and every option was run. A hundred
+development genomes of other plant groups were added at the end, and a second review ran 987 further ones. Most of the faults
+listed here were already in 3.1.0. The commands, the options and the reference database are unchanged.
+
+### Fixed
+
+- **A FASTA file in lower case gave a wrong annotation.** petB, petD, rpl16 and rps12 lost an exon,
+  and some long genes were cut. The sequence is now read in upper case.
+- **A search program that failed went unnoticed.** When hmmsearch or Exonerate stopped with an error,
+  the genome was annotated without its results and the run ended with "Done". Any such failure now
+  stops the run with a message that names the program.
+- **Genes written twice.** About three genomes in ten had a second psbM, petL, psaI, petN or psbI, a chance match
+  far from the gene.
+- **trnK-UUU was missed when its intron is long** (17 of 718 genomes). It is now found by its exons.
+- **tRNAs with an intron where there is none** (trnS-UGA, trnD-GUC and others, mostly inside ndhF) are
+  no longer written. Some of them hid the true trnL-UAA or trnR-UCU.
+- **trnG-UCC was on the wrong strand in about one genome in forty.** This fault came with 3.2.0.
+- **trnL-UAA of ferns had its exons in the wrong place** (15 of 30 genomes), and trnK-UUU of two mosses. This
+  fault also came with 3.2.0: the junction was moved to a chance match when the anticodon is completed by RNA editing.
+- **ndhB begins after an early stop codon** where its third codon has become one, as in GenBank.
+- **infA without an open reading frame is written as a pseudogene,** not as a CDS. So is a broken
+  copy of a gene that has an intact copy elsewhere.
+- **Fragments of 50 to 200 bp of rrn16 and rrn23** beside the complete genes are no longer written, and an
+  rRNA gene that crosses position 1 is one gene instead of two.
+- **The report** counts pseudogenes apart from CDS, gives the running time (it was always 0.0 s) and
+  gives the regions in 1-based positions, like the genes. The screen no longer shows a negative length
+  for a region that crosses position 1.
+- A file with several sequences, or none, and a `--reference` file without annotation are refused with a clear
+  message. With `--reference`, psbN of the given genome is used; it was ignored.
+- `plastanno batch` also reads `.fna` and `.fas` files.
+- **A gene could be lost to a fragment of itself.** When a reference protein in the database is cut short, its
+  short alignment matched better than the alignment of the whole gene, which was dropped; the length filter
+  then removed the fragment. rpoB was missing from many ferns and rpoC2 from many gymnosperms.
+- **rps12 was missing in genomes without an inverted repeat** when its three exons lie on one strand (many gymnosperms,
+  some legumes), and in a few genomes whose repeat has moved. Where rps12 has lost its second intron, a false
+  third exon of 9 to 24 bp was written; exons 2 and 3 are now one.
+- **Grasses had a third rpl23.** The remnant between rbcL and psaI was written as a CDS in 33 of 60 grass
+  genomes. A copy without a start codon outside the inverted repeat is now marked as a pseudogene when another
+  copy of the gene is intact.
+- **Two runs on the same genome could differ.** Exonerate gives alignments of equal score in a changing order,
+  and rps12 followed it where its exons occur a third time. The order is now fixed.
+- **An incomplete database went unnoticed.** With a part missing, the run ended with "Done" and without the
+  rRNA, or with some CDS or tRNA fewer. The run now stops and says how to fetch the database again.
+- **An intron was written into accD or rpl22,** which have none, in about one genome in forty, where these genes
+  carry an insertion.
+- **chlB or chlN written twice at the same place** in plants without flowers. Each is written once.
+- **A copy of an rRNA gene that is cut short** beside a complete one is marked as a pseudogene, and an rrn5 or rrn4.5
+  no longer takes in a chance match near it.
+- **A wrong input file is named as such:** a compressed file, a GenBank file, a folder, a protein or a file with
+  letters that are not DNA gives one clear line instead of a program error. A file saved with a byte-order mark is read.
+- The report and the provenance file give the version of Plastanno. The run says when the sequence name in
+  the `.tbl` differs from the header of the FASTA file, which `table2asn` does not accept.
+
+### Known limitations
+
+Those of 3.2.0 remain.
+
+- Plastanno is built and checked mainly on flowering plants. On 147 development genomes of ferns,
+  gymnosperms, bryophytes and lycophytes it found 96% of the GenBank CDS and gave the same ends at
+  71%. Most often missing: rpoC2 in gymnosperms, ycf2 and ndhA in ferns, and everywhere psaM and ycf12, for which the
+  database has no reference. An inverted repeat shorter than 10 kb, as in many mosses, is not recognised.
+- The CDS that GenBank does not have are about one per genome in flowering plants (1.13 on 800 development genomes). About
+  a third of them are complete genes that related species have in GenBank; the others need a look.
+- infA without an open reading frame and broken second copies are marked as pseudogenes in flowering
+  plants only. In ferns and lycophytes RNA editing can remove a stop codon, and most such genes are real.
+- A gene other than infA whose only copy is broken keeps its CDS and the flag NEEDS_REVIEW: such a call
+  is as often a misplaced end as a pseudogene.
+- A gene with an intron that is cut by position 1 may lose an exon. Give the genome from the start of the
+  large single-copy region.
+- The added checks and searches take about 5 to 10% more time than 3.2.0.
+
 ## [3.2.0] — 2026-12-26
 
 Faster, and more exact ends for tRNA, rRNA and CDS. The commands, the options and the

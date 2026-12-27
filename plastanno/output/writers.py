@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 from typing import List, Dict
 from datetime import datetime
+from .. import __version__
 from ..core.feature import Feature
 from ..core import coords as _coords
 
@@ -333,7 +334,7 @@ def write_fasta_files(annotations, genome_seq,
                 seq = _extract_seq(genome_seq, ann, genome_len)
                 ffn.write(f"{header}\n{seq}\n")
 
-            elif ann.gene_type in ("tRNA","rRNA"):
+            elif ann.gene_type in ("tRNA","rRNA") and not ann.is_pseudogene:
                 seq = _extract_seq(genome_seq, ann, genome_len)
                 frn.write(f"{header}\n{seq}\n")
 
@@ -533,6 +534,7 @@ def write_report(annotations, accession, genome_len,
     with open(out_path, "w") as f:
         f.write(f"Plastanno Report\n")
         f.write(f"{'='*60}\n")
+        f.write(f"Version    : {__version__}\n")
         f.write(f"Accession  : {accession}\n")
         f.write(f"Length     : {genome_len:,} bp\n")
         f.write(f"Runtime    : {elapsed:.1f}s\n")
@@ -540,8 +542,8 @@ def write_report(annotations, accession, genome_len,
 
         # IR boundaries
         f.write(f"IR/LSC/SSC Boundaries:\n")
-        for region, (s,e) in ir_boundaries.items():
-            f.write(f"  {region}: {s:,} - {e:,} ({e-s:,} bp)\n")
+        for region, (s,e) in ir_boundaries.items():       # 1-based, like every position below
+            f.write(f"  {region}: {s+1:,} - {e:,} ({(e-s) % genome_len or genome_len:,} bp)\n")
 
         # Warnings for atypical structures (manual curation advised)
         # run_warnings: what the pipeline could not complete (e.g. the IR search
@@ -570,8 +572,8 @@ def write_report(annotations, accession, genome_len,
                     f"{r.get('genus','')}\n")
 
         # Gene summary
-        cds   = [a for a in annotations if a.gene_type=="CDS"]
-        rrna  = [a for a in annotations if a.gene_type=="rRNA"]
+        cds   = [a for a in annotations if a.gene_type=="CDS" and not a.is_pseudogene]
+        rrna  = [a for a in annotations if a.gene_type=="rRNA" and not a.is_pseudogene]
         trna  = [a for a in annotations if a.gene_type=="tRNA"]
         pseudo= [a for a in annotations if a.is_pseudogene]
 
@@ -614,8 +616,11 @@ def write_report(annotations, accession, genome_len,
             f.write(" Other genes\n")
             for g in other:
                 cat_row(OTHER_GENES.get(g, "Other gene"), [g], cds_inst[g])
+        if pseudo:
+            f.write(" Pseudogenes\n")
+            cat_row("Pseudogene", sorted({a.gene_name for a in pseudo}, key=natkey), len(pseudo))
         f.write(f"  {'Total genes (instances)':<34} "
-                f"{len(rrna)+len(trna)+sum(cds_inst.values()):>3}\n")
+                f"{len(rrna)+len(trna)+sum(cds_inst.values())+len(pseudo):>3}\n")
 
         # Confidence distribution
         high   = sum(1 for a in annotations if a.flag=="HIGH")
@@ -691,6 +696,10 @@ def write_all(annotations, genome_seq, accession,
     # stem, which is cleaner than record.id (the raw FASTA header, which may carry
     # a trailing ', complete genome'). Sanitising here keeps all files consistent.
     seq_id = _sanitize_id(prefix)
+    if seq_id != str(accession).strip():
+        print(f"      NOTE: this sequence is called '{seq_id}' in the output and '{accession}' in the "
+              f"FASTA file.\n            table2asn matches the .tbl to the FASTA by name: give both "
+              f"the same one (--prefix).")
 
     # Annotation content is finalised before this point (core.finalize.finalize_qc,
     # called by the pipeline). The writers only serialise; they must not change a

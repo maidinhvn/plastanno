@@ -30,6 +30,7 @@ import subprocess
 import tempfile
 
 from ..core import coords as _coords
+from .external import ToolError
 
 TRNASCAN_ARGS = ("-O",)          # locked; see benchmark_v3/gate_b/CONFIG_LOCK.md
 TRNASCAN_TIMEOUT = 1200
@@ -38,7 +39,7 @@ TRNASCAN_TIMEOUT = 1200
 MIN_RECIPROCAL = 0.5
 
 
-class TrnascanUnavailable(RuntimeError):
+class TrnascanUnavailable(ToolError):
     """tRNAscan-SE is absent or failed. Hybrid mode is fail-closed on this."""
 
 

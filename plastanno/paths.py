@@ -77,6 +77,22 @@ def db_root() -> Path:
     return _REPO_FALLBACK
 
 
+#: One file of every part the annotation reads. chlB is in the database since 3.0.0 only, so an
+#: older download is recognised by it.
+_DB_FILES = ("blast_db/genus_reps.nhr", "protein_db/psbA.fasta", "protein_db/chlB.fasta",
+             "hmm_db/hmm_profiles/chlB.hmm", "trna_db/global.nhr", "exon_db/trna_exon.nhr",
+             "exon_db/trna_exon.fasta", "rrna_db/rrn16.nhr", "rrna_db/rrn23.nhr",
+             "rrna_db/rrn45.nhr", "rrna_db/rrn5.nhr")
+
+
+def missing_database_files() -> list:
+    """The parts of the reference database that are not there. A search without its database
+    finds nothing and used to say nothing: with rrna_db gone, a genome came out without a
+    single rRNA and the run ended with "Done"."""
+    root = db_root()
+    return [name for name in _DB_FILES if not (root / name).exists()]
+
+
 def database_ready() -> bool:
     """True if the reference database has been fetched at the resolved location.
 

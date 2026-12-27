@@ -4,9 +4,13 @@ Plastanno — Main pipeline
 Hybrid annotation: Engine A (reference) + Engine B (model)
 with reconciliation layer.
 """
+import io
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Optional
+
+from . import __version__
 
 from .core.feature  import Feature
 from .core.reconcile import reconcile
@@ -32,6 +36,41 @@ RRNA_DBS = {
 
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
+
+_DNA = frozenset("ACGTRYSWKMBDHVN")
+
+
+class InputError(ValueError):
+    """The input file is not one plastome in FASTA format."""
+
+
+def read_genome(path):
+    """The single sequence of a FASTA file. Says what is wrong when there is not exactly one."""
+    from Bio import SeqIO
+    try:
+        # utf-8-sig: some editors put an invisible mark before the first ">"
+        with open(path, encoding="utf-8-sig") as fh:
+            text = fh.read()
+    except IsADirectoryError:
+        raise InputError("%s is a directory; use 'plastanno batch' for a directory." % path) from None
+    except UnicodeDecodeError:
+        raise InputError("%s is not a text file. If it is compressed, unpack it first." % path) from None
+    if text.strip() and not text.lstrip().startswith(">"):
+        raise InputError("%s is not a FASTA file: a FASTA file begins with '>'." % path)
+    records = [r for r in SeqIO.parse(io.StringIO(text.lstrip()), "fasta") if len(r.seq)]
+    if len(records) != 1:
+        raise InputError(
+            "%s holds %s. Plastanno annotates one complete plastome per file%s"
+            % (path, "%d sequences" % len(records) if records else "no sequence in FASTA format",
+               ": put each genome in a file of its own and use 'plastanno batch', or join the "
+               "contigs of one genome first." if records else "."))
+    other = {c: n for c, n in Counter(str(records[0].seq).upper()).items() if c not in _DNA}
+    if other:
+        raise InputError("%s is not a DNA sequence: it holds %s. Allowed are A, C, G, T, N and the "
+                         "other IUPAC codes for DNA." % (path, ", ".join(
+                             "%r (%d)" % (c, n) for c, n in sorted(other.items())[:6])))
+    return records[0]
+
 
 def run(
     input_fasta : str,
@@ -62,7 +101,6 @@ def run(
       7. Output
     """
     import json
-    from Bio import SeqIO
 
     if mode not in ("legacy", "pooled"):
         raise ValueError("unknown reconciliation mode %r (legacy|pooled)" % mode)
@@ -85,8 +123,8 @@ def run(
 
     # ── Step 1: Read FASTA ────────────────────────────────────────────────────
     print("\n[1/7] Reading input FASTA...")
-    record     = SeqIO.read(input_fasta, "fasta")
-    genome_seq = str(record.seq)
+    record     = read_genome(input_fasta)
+    genome_seq = str(record.seq).upper()       # lower case is soft-masking, not another base
     accession  = record.id
     genome_len = len(genome_seq)
     prefix     = prefix or accession
@@ -115,7 +153,8 @@ def run(
         ir_boundaries = {"LSC": (0, genome_len)}   # IR-lacking / single-copy plastome
         print("      No IR pair >= 10 kb found — treating as single-copy (LSC only)")
     for region, (s, e) in ir_boundaries.items():
-        print(f"      {region}: {s:,} - {e:,} ({e-s:,} bp)")
+        # a region that crosses position 1 has e < s; positions are 1-based, as in the report
+        print(f"      {region}: {s+1:,} - {e:,} ({(e-s) % genome_len or genome_len:,} bp)")
     print(f"      ({time.time()-t2:.1f}s)")
 
     # ── Step 3: Closest relatives ────────────────────────────────────────────
@@ -123,7 +162,7 @@ def run(
     t3 = time.time()
     from .identify.closest_rel import find_closest_relatives
     rel_result = find_closest_relatives(
-        query_fasta = input_fasta,
+        genome_seq  = genome_seq,
         blast_db    = BLAST_DB,
         gene_catalog= gene_catalog,
         top_n       = 10,
@@ -145,6 +184,9 @@ def run(
     ref_proteins = None
     if reference:
         ref_proteins = load_reference_proteins(reference)
+        if not ref_proteins:
+            raise InputError("--reference %s: no CDS could be read from it; it must be an "
+                             "annotated plastome in GenBank format." % reference)
         print(f"      Using --reference {reference}: "
               f"{len(ref_proteins)} genes overlaid (auto fallback to DB)")
     features_a = run_engine_a(
@@ -236,6 +278,9 @@ def run(
     n_start = [a.gene_name for a in annotations if settle_start(a, genome_seq)]
     if n_start:
         print("      Start codon corrected: %s" % ", ".join(sorted(n_start)))
+    from .annotate.special_cases import mark_pseudogenes
+    for name, why in mark_pseudogenes(annotations, genome_seq, ir_boundaries):
+        print("      %s: %s" % (name, why))
 
     # ── Step 6b-ii: hybrid tRNA boundaries ────────────────────────────────────
     #
@@ -332,7 +377,11 @@ def run(
     # Every check that can change a feature runs here, once, BEFORE the counts below
     # are printed and before any file is written. It used to sit inside the writer,
     # so the summary described a different state from the files on disk.
-    from .core.finalize import finalize_qc, assign_cds_products
+    from .core.finalize import finalize_qc, assign_cds_products, merge_same_calls
+    annotations, _same = merge_same_calls(annotations)
+    if _same:
+        print("      Written once, two calls on the same coordinates: %s"
+              % ", ".join(a.gene_name for a in _same))
     finalize_qc(annotations, genome_seq)
     from .core.reconcile import revoke_implausible_rescues
     annotations, _revoked = revoke_implausible_rescues(annotations, genome_seq)
@@ -370,6 +419,7 @@ def run(
         prefix       = prefix,
         no_plot      = no_plot,
         organism     = organism,
+        elapsed      = time.time() - t_start,
     )
     for f in files:
         print(f"      ✅ {f}")
@@ -387,7 +437,7 @@ def run(
     # reconciliation MODE is an algorithm fact and does not belong in
     # annotation_schema, which describes the output FORMAT. Both modes currently
     # emit the same field structure, so both are schema 1.
-    _write_provenance(out_dir, prefix, mode, genome_len, len(annotations),
+    _write_provenance(out_dir, _sanitize_id(prefix), mode, genome_len, len(annotations),
                       input_fasta, trna_mode=trna_mode,
                       exon_mode=exon_mode, intron_mode=intron_mode)
 
@@ -428,10 +478,14 @@ def _write_provenance(out_dir, prefix, mode, genome_len, n_genes, input_fasta,
         except OSError:
             return None
 
+    # The commit is this program's only when the repository is this program's: an installed
+    # copy may lie inside a repository of the user's, whose commit says nothing about it.
+    here = _P(__file__).resolve().parent
+    git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, cwd=str(here),
+                                    timeout=10).stdout.strip()
     try:
-        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
-                                text=True, cwd=str(_P(__file__).resolve().parent),
-                                timeout=10).stdout.strip() or None
+        top = git("rev-parse", "--show-toplevel")
+        commit = (git("rev-parse", "HEAD") or None) if top and _P(top).resolve() == here.parent else None
     except Exception:
         commit = None
     from .core import trna_policy as _tp
@@ -439,6 +493,7 @@ def _write_provenance(out_dir, prefix, mode, genome_len, n_genes, input_fasta,
         # annotation_schema describes the output FORMAT. This change alters no
         # field structure -- only which VALUES the identity logic produces -- so
         # the schema stays 1 and the policy is versioned separately.
+        "plastanno_version": __version__,
         "annotation_schema": 1,
         "trna_identity_policy_version": _tp.POLICY_VERSION,
         "reconciliation_mode": mode,

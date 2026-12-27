@@ -75,9 +75,9 @@ check("  ... and the message says linear mode is unsupported", "-l" in m, True)
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "..", "plastanno", "identify", "engine_b.py")).read()
 # The argv expression: from the "aragorn" literal to the end of that call's
-# argument, which ends at `capture_output`. Matching to the first ']' would stop
+# argument, which ends at `timeout`. Matching to the first ']' would stop
 # inside `["aragorn"] + list(...)`.
-call = re.search(r'"aragorn".{0,200}?capture_output', src, re.S)
+call = re.search(r'"aragorn".{0,200}?timeout', src, re.S)
 argv = call.group(0) if call else ""
 # Count INVOCATIONS, not occurrences of the word. `--exon-mode aragorn` puts the
 # string "aragorn" in the source as a mode name too, and a test that cannot tell a

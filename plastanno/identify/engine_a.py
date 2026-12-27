@@ -15,6 +15,7 @@ from typing import List, Dict
 
 from ..core.feature import Feature
 from ..core import coords as _coords
+from .external import ToolError, run_tool
 from ..core import ambiguity as _ambiguity
 
 
@@ -97,7 +98,7 @@ def run_exonerate_region(genome_seq, protein_seq,
         with open(protein_fa, "w") as f:
             f.write(f">{prot_acc}\n{protein_seq}\n")
 
-        result = subprocess.run([
+        cmd = [
             EXONERATE,
             "--model",          "protein2genome",
             "--query",          protein_fa,
@@ -109,10 +110,11 @@ def run_exonerate_region(genome_seq, protein_seq,
             "--showvulgar",     "no",
             "--showtargetgff",  "yes",
             "--softmasktarget", "no",
-        ], capture_output=True, text=True, timeout=60)
-
-        if result.returncode != 0:
-            return []
+        ]
+        try:
+            result = run_tool(cmd, timeout=600)
+        except subprocess.TimeoutExpired:
+            raise ToolError("exonerate did not finish %s within 600 s" % gene_name) from None
 
         hits = _parse_exonerate_gff(
             result.stdout, gene_name, prot_acc, window
@@ -164,7 +166,7 @@ def _parse_exonerate_gff(gff_text, gene_name, prot_acc, window):
         if h["indels"]:
             feat.notes.append(
                 "Exonerate alignment contains %d frameshift indel(s)" % h["indels"])
-        hits.append(feat)
+        hits.append(((-h["score"], h["gstart"], h["gend"], h["strand"]), feat))
 
     for line in gff_text.split("\n"):
         if not line or line.startswith("#"):
@@ -188,8 +190,8 @@ def _parse_exonerate_gff(gff_text, gene_name, prot_acc, window):
                         sim = float(attr.split()[-1]) / 100
                     except Exception:
                         pass
-            cur = {"gstart": start, "gend": end, "strand": strand,
-                   "sim": sim, "cds": [], "exon": [], "indels": 0}
+            cur = {"gstart": start, "gend": end, "strand": strand, "sim": sim,
+                   "cds": [], "exon": [], "indels": 0, "score": _number(parts[5])}
         elif cur is not None:
             cur[ftype].append((start, end))
             if ftype == "exon":
@@ -204,7 +206,21 @@ def _parse_exonerate_gff(gff_text, gene_name, prot_acc, window):
                             pass
 
     finalize(cur)
-    return hits
+    # Exonerate gives alignments of equal score in an order that changes from run to run (6 of 120
+    # runs on two identical copies of the rps12 3' exons, NC_061347.1), and what is chosen among
+    # equals depends on the order. Score first, as Exonerate means it, then the place.
+    return [f for _, f in sorted(hits, key=lambda x: x[0])]
+
+
+def _number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
+_WHOLE_HIT = 0.6   # of the usual coding length: the length filter of core.reconcile._select
+
 
 def run_exonerate_gene(genome_seq, gene_name,
                         protein_db, ir_boundaries,
@@ -258,15 +274,29 @@ def run_exonerate_gene(genome_seq, gene_name,
         proteins = [p for _, p in sorted(enumerate(proteins), key=_key)]
 
     # Overlay user-reference protein(s) first (auto fallback to DB below)
-    if ref_proteins and gene_name in ref_proteins:
-        proteins = list(ref_proteins[gene_name]) + proteins
+    # under this name or the one GenBank uses for it (pbf1 is psbN there)
+    from ..annotate.special_cases import SYNONYMS
+    for name in dict.fromkeys((SYNONYMS.get(gene_name, gene_name), gene_name)):
+        proteins = list((ref_proteins or {}).get(name, [])) + proteins
 
     if not proteins:
         return []
 
-    # Get search regions
     genome_len = len(genome_seq)
     cat        = gene_catalog.get(gene_name, {})
+    exp        = cat.get("expected_len")
+
+    # Five references are used. One cut short in its own record (a fern's rpoB that ends at the
+    # first codon RNA editing repairs, 42 aa) can only find a fragment: it is tried in its turn
+    # but does not count as one of the five. Leaving it out lost the short ycf1 of a moss.
+    chosen, whole = [], 0
+    for p in proteins:
+        if whole == 5:
+            break
+        chosen.append(p)
+        whole += not (exp and 3 * len(p.seq) < _WHOLE_HIT * exp)
+
+    # Get search regions
     region_key = cat.get("region", "LSC")
 
     if gene_name in IR_GENES or region_key in ("IRb","IR"):
@@ -283,7 +313,7 @@ def run_exonerate_gene(genome_seq, gene_name,
     def search(regions):
         found = []
         for reg_s, reg_e in regions:
-            for prot in proteins[:5]:  # max 5 proteins per region
+            for prot in chosen:
                 found.extend(run_exonerate_region(
                     genome_seq  = genome_seq,
                     protein_seq = str(prot.seq),
@@ -310,8 +340,7 @@ def run_exonerate_gene(genome_seq, gene_name,
     from ..core.finalize import IR_SEARCH
     in_ir = gene_name in IR_GENES or region_key in ("IRb", "IR")
     irs = [ir_boundaries.get(r) for r in ("IRb", "IRa") if ir_boundaries.get(r)]
-    exp = cat.get("expected_len")
-    passes = lambda h: not exp or _coords.spliced_length(h, genome_len) >= 0.6 * exp
+    passes = lambda h: not exp or _coords.spliced_length(h, genome_len) >= _WHOLE_HIT * exp
     if not any(passes(h) for h in all_hits) and not in_ir and ir_boundaries.get(region_key) \
             and len(irs) == 2:
         ir_hits = search(irs)
@@ -324,12 +353,23 @@ def run_exonerate_gene(genome_seq, gene_name,
     # Deduplicate by actual overlap, not by a 500-bp bucket of the start
     # coordinate: two hits 2 bp apart either side of a bucket edge both survived,
     # and two genuine copies inside one bucket were collapsed into one.
+    #
+    # An alignment of the whole gene comes before a fragment, whatever their identities. Sorted by
+    # identity alone, 126 bp at 100% threw out the 3.2 kb rpoB at 71% that they lie in, and the
+    # length filter then dropped the fragment: rpoB was absent from 13 of 29 ferns.
     deduped = []
-    for hit in sorted(all_hits, key=lambda h: -h.s_ref):
+    for hit in sorted(all_hits, key=lambda h: (not passes(h), -h.s_ref)):
         if not any(_coords.locus_overlap_fraction(k, hit, genome_len) > 0
                    for k in deduped):
             deduped.append(hit)
     return deduped
+
+
+def _one_gene(c, h):
+    """Is this alignment the next part of the gene in cluster c? It is near, and the two together
+    are not much longer than the reference. Without the second test an rrn5 of 121 bp took in a
+    chance match 100 bp away and came out at 273 bp (Kolkwitzia amabilis NC_029874.1)."""
+    return h["qs"] <= c["qe"] + 200 and max(c["qe"], h["qe"]) - c["qs"] <= 1.5 * h["slen"]
 
 
 def _rrna_rank(c):
@@ -430,14 +470,14 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
         for gene, db in rrna_dbs.items():
             if not Path(db + ".nhr").exists(): continue
 
-            r = subprocess.run([
+            r = run_tool([
                 "blastn", "-query", qfa, "-db", db,
                 "-outfmt",
-                "6 sseqid qstart qend sstrand pident length bitscore",
+                "6 sseqid qstart qend sstrand pident length bitscore slen",
                 "-max_target_seqs", "50",
                 "-perc_identity",   "80",
                 "-num_threads",     str(threads),
-            ], capture_output=True, text=True)
+            ])
 
             # Separate the (usually two IR) copies of this gene by SPATIAL
             # clustering rather than a fixed 25 kb bin. A fixed bin merged the two
@@ -450,13 +490,13 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
             raw = []
             for line in r.stdout.strip().split("\n"):
                 p = line.split("\t")
-                if len(p) < 7: continue
+                if len(p) < 8: continue
                 length = int(p[5])
                 if length < 50: continue
                 raw.append({
                     "sid":p[0], "qs":int(p[1]) - 1, "qe":int(p[2]),
                     "strand":1 if p[3]=="plus" else -1,
-                    "pident":float(p[4]), "length":length, "bitscore":float(p[6]),
+                    "pident":float(p[4]), "length":length, "bitscore":float(p[6]), "slen":int(p[7]),
                 })
 
             raw.sort(key=lambda h: h["qs"])
@@ -492,7 +532,7 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
                                   key=lambda h: h["qs"])
                     clusters = []
                     for h in same:
-                        if clusters and h["qs"] <= clusters[-1]["qe"] + 200:
+                        if clusters and _one_gene(clusters[-1], h):
                             c = clusters[-1]
                             c["qe"]          = max(c["qe"], h["qe"])
                             c["bitscore"]   += h["bitscore"]
@@ -554,7 +594,36 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
     finally:
         os.unlink(qfa)
 
-    return features
+    return settle_rrna_copies(features, len(genome_seq))
+
+
+_RRNA_FRAGMENT = 0.2      # of the longest copy in the genome
+_ORIGIN_SLACK = 10        # bp an alignment may stop short of the end of the sequence
+
+
+def settle_rrna_copies(features, genome_len):
+    """Join an rRNA gene cut by the origin; drop the fragments beside complete copies.
+
+    BLAST reads the genome as a line, so a gene across position 1 comes back as two pieces.
+    And a stretch of 50 to 200 bp of rrn16 or rrn23 elsewhere in the genome was written as a
+    gene: 24 such calls on 838 development genomes, none of them an rRNA in GenBank.
+    """
+    out = []
+    for gene in dict.fromkeys(f.gene_name for f in features):
+        copies = [f for f in features if f.gene_name == gene]
+        head = next((f for f in copies if f.start <= _ORIGIN_SLACK), None)
+        tail = next((f for f in copies if f is not head and head is not None
+                     and f.strand == head.strand and f.end >= genome_len - _ORIGIN_SLACK), None)
+        if tail is not None:
+            tail.exons = [(0, head.end), (tail.start, genome_len)]
+            tail.end = head.end
+            tail.s_ref = min(tail.s_ref, head.s_ref)
+            tail.notes.append("one gene across position 1; the two parts were joined")
+            copies.remove(head)
+        size = {id(f): sum(e - s for s, e in f.exons) if f.exons else f.end - f.start
+                for f in copies}
+        out += [f for f in copies if size[id(f)] >= _RRNA_FRAGMENT * max(size.values())]
+    return out
 
 
 def load_reference_proteins(ref_path):

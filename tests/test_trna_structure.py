@@ -31,6 +31,19 @@ check("trnG-UCC, with its intron elsewhere, keeps the vote", settle(P, gene="trn
 check("five pairs with the right exon 1, none with the long one",
       (I._anticodon_stem(E1, E2, "GAT"), I._anticodon_stem(E1 + X, E2, "GAT")) == (5, 0))
 
+four = win.replace(E2, "A" + E2[1:])                       # one pair less: 4, as in trnV-UAC
+check("a stem of four pairs is enough to move it",
+      (I._anticodon_stem(E1, "A" + E2[1:], "GAT"), settle(P, four)) == (4, [(50, a), (b, b + 35)]), settle(P, four))
+# trnL-UAA of a fern (NC_035843.1): CAA in the DNA, UAA after editing. A TAA that lies 15 bases further
+# has a chance stem of three pairs; 3.2.0 moved the junction there and made a tRNA of 99 bases.
+F1, FX, F2 = "GGGGATATGGCGGAATGGTAGACGCAGCGGACTC", "AACCAGATTGAGCCT", "AAAATCCGTTGGTTCACAGGACCGTGAGGGTTCGACTCCCTCTATCCCCA"
+fern = "A" * 50 + F1 + FX + "GGGTATGGAGACGTATC" + "ACGTTGCA" * 60 + "AGTTGCAGTAGAACG" + F2 + "T" * 50
+c, d = 50 + len(F1), fern.index(F2)
+FP = [(1.9, (50, c), (d, d + len(F2)))] * 14 + [(1.9, (50, c + 15), (d, d + len(F2)))] * 6
+check("the case is as described: no pair, and three by chance",
+      (I._anticodon_stem(F1, F2, "TAA"), I._anticodon_stem(F1 + FX, F2, "TAA")) == (0, 3))
+check("a chance stem of three pairs moves nothing", settle(FP, fern, gene="trnL-UAA") == I._vote(FP) and I._vote(FP)[0] == (50, c))
+
 print("2. the G at -1 of tRNA-His")
 HIS = "GCGGATGTAGCCAAGTGGATCAAGGCAGTGGATTGTGAATCCACCATGCGCGGGTTCAATTCCCGTCGTTCGCC"
 def call(g, s, e, st):

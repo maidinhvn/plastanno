@@ -27,6 +27,7 @@ from Bio.Seq import Seq
 from ..core.feature import Feature
 from ..core import trna_identity as _TI
 from ..core import coords as _coords
+from .external import ToolError, run_tool
 
 
 # ── HMM-based CDS detection ───────────────────────────────────────────────────
@@ -110,11 +111,8 @@ def run_hmm_scan(genome_seq, hmm_dir, threads=4, gene_catalog=None):
             qfa.write(">%s\n%s\n" % (name, seq))
         qfa.close()
 
-        subprocess.run(
-            ["hmmsearch", "--cpu", str(threads), "-E", "1e-5",
-             "--domtblout", dom.name, "--noali", str(hmm_db), qfa.name],
-            capture_output=True, text=True, timeout=600,
-        )
+        run_tool(["hmmsearch", "--cpu", str(threads), "-E", "1e-5",
+                  "--domtblout", dom.name, "--noali", str(hmm_db), qfa.name], timeout=600)
 
         for line in open(dom.name):
             if line.startswith("#") or not line.strip():
@@ -141,7 +139,7 @@ def run_hmm_scan(genome_seq, hmm_dir, threads=4, gene_catalog=None):
                 gs, ge = gs - L, ge - L
             raw.append((gene, gs, ge, strand, min(1.0, dscore / 200.0)))
     except subprocess.TimeoutExpired:
-        return []
+        raise ToolError("hmmsearch did not finish within 600 s")
     finally:
         for fp in (qfa.name, dom.name):
             try:
@@ -456,20 +454,15 @@ def run_aragorn(genome_seq, genome_len):
         # The arguments live in ARAGORN_ARGS and are checked here, so an edit
         # that removes circular mode stops the run instead of thinning the
         # annotation by one tRNA per genome.
-        result = subprocess.run(
-            ["aragorn"] + list(check_aragorn_args()) + [tmp.name],
-            capture_output=True, text=True, timeout=120,
-        )
-
-        if result.returncode != 0:
-            raise RuntimeError("aragorn exited %d: %s"
-                               % (result.returncode, (result.stderr or "")[:200]))
+        result = run_tool(["aragorn"] + list(check_aragorn_args()) + [tmp.name], timeout=600)
         parsed = parse_aragorn_output(result.stdout, glen)
         # ARAGORN states how many genes it found; if the parser recovered fewer, a
         # line was silently discarded. That is how every origin-crossing tRNA was
         # lost for as long as the tool ran in linear mode, so it must be loud.
         m = re.search(r"^\s*(\d+)\s+genes found", result.stdout, re.M)
-        if m and int(m.group(1)) != len(parsed):
+        # Calls without an amino acid (tRNA-???) were announced one by one by the parser.
+        skipped = len(re.findall(r"^\s*\d+\s+(?:tRNA|tmRNA)-\?+\s", result.stdout, re.M))
+        if m and int(m.group(1)) != len(parsed) + skipped:
             print("      WARNING: ARAGORN reported %s tRNA but %d were parsed"
                   % (m.group(1), len(parsed)))
         features.extend(parsed)
@@ -496,7 +489,7 @@ def blast_trna(genome_seq, trna_db, min_length=60,
         qfa = f.name
 
     try:
-        result = subprocess.run([
+        result = run_tool([
             "blastn", "-query", qfa, "-db", trna_db,
             "-outfmt",
             "6 qstart qend sseqid pident length sstrand",
@@ -504,7 +497,7 @@ def blast_trna(genome_seq, trna_db, min_length=60,
             "-word_size",     "11",
             "-dust",          "no",
             "-num_threads",   str(threads),
-        ], capture_output=True, text=True, timeout=60)
+        ], timeout=600)
 
         # Deduplicate by position bin
         best = {}
@@ -607,7 +600,7 @@ def blast_intron_trna(genome_seq, exon_db,
 
     raw_hits = []
     try:
-        result = subprocess.run([
+        result = run_tool([
             "blastn", "-query", qfa, "-db", exon_db,
             "-outfmt",
             "6 qstart qend sseqid pident length sstrand",
@@ -615,7 +608,7 @@ def blast_intron_trna(genome_seq, exon_db,
             "-word_size",     "11",
             "-dust",          "no",
             "-num_threads",   str(threads),
-        ], capture_output=True, text=True, timeout=120)
+        ], timeout=600)
 
         for line in result.stdout.strip().split("\n"):
             if not line: continue
@@ -903,6 +896,14 @@ def run_engine_b(
     )
     print(f"        Intron tRNA: {len(intron_feats)} detected")
 
+    # A call with an intron outranks every other in the merge below, so the false ones go first.
+    from .intron_refine import drop_false_pairs, find_lost_pairs
+    aragorn_feats, false_a = drop_false_pairs(aragorn_feats, genome_seq, exon_db, genome_len)
+    intron_feats, false_b = drop_false_pairs(intron_feats, genome_seq, exon_db, genome_len)
+    if false_a or false_b:
+        print("        Dropped, an intron no known exon pair fits: %s"
+              % ", ".join(sorted(f.gene_name for f in false_a + false_b)))
+
     # 2d. tRNA geometry: legacy source-priority merge, or the hybrid rule table.
     #
     # hybrid takes intron-free boundaries from tRNAscan-SE and everything else
@@ -937,6 +938,11 @@ def run_engine_b(
     # Correct intron-tRNA names (ARAGORN mis-reads a few anticodons) by BLAST.
     if Path(trna_db + ".nhr").exists():
         _rename_intron_trnas_by_blast(trna_feats, genome_seq, trna_db)
+    lost = find_lost_pairs(trna_feats, genome_seq, exon_db, genome_len)
+    if lost:
+        print("        Found by its exons only: %s" % ", ".join(f.gene_name for f in lost))
+        tag_identity_sources([], [], lost)
+        trna_feats += lost
     print(f"        tRNA total: {len(trna_feats)}")
     features.extend(trna_feats)
 
@@ -1079,11 +1085,11 @@ def _rename_intron_trnas_by_blast(feats, genome_seq, trna_db):
                 if s:
                     fh.write(f">{i}\n{s}\n")
             qfa = fh.name
-        result = subprocess.run([
+        result = run_tool([
             "blastn", "-query", qfa, "-db", trna_db,
             "-outfmt", "6 qseqid sseqid bitscore",
             "-word_size", "7", "-dust", "no", "-max_target_seqs", "5",
-        ], capture_output=True, text=True, timeout=60)
+        ], timeout=600)
     except (subprocess.SubprocessError, OSError):
         return
     finally:

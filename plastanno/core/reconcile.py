@@ -583,8 +583,48 @@ def reconcile_pooled(
         _score_pooled(f, genome_seq, gene_catalog)
 
     survivors = _select_pooled(out, gene_catalog, ir_boundaries, genome_seq)
-    return survivors + _rescue(out, survivors, fallbacks, genome_seq,
-                               gene_catalog, ir_boundaries)
+    survivors += _rescue(out, survivors, fallbacks, genome_seq,
+                         gene_catalog, ir_boundaries)
+    return drop_unsupported_copies(survivors, ir_boundaries, len(genome_seq) or None)
+
+
+REF_ONLY_NOTE = "pooled: reference-only rescue"
+
+#: rps12 is trans-spliced, and Engine A may report only the core of ycf1, short of
+#: the repeat it reaches into; both are settled in annotate.special_cases.
+_COPY_RULE_EXEMPT = frozenset({"rps12", "ycf1"})
+
+
+def drop_unsupported_copies(feats, ir_boundaries, genome_len=None):
+    """Drop a second copy of a CDS that only Engine A reports.
+
+    Engine B searches the whole genome, so a true second copy is found by both
+    engines. A call of Engine A alone is there to fill a gap; when Engine B already
+    supports the gene elsewhere there is no gap, and the call is a chance match of a
+    short protein (psbM, petL, psaI, petN). `_select` has a rule for this, but it
+    asks for an "AB" copy, and the pooled path labels no CDS "AB".
+
+    Kept: a copy that touches an inverted repeat (repeats shift between species and
+    their second copies are real), and a HIGH call, which is the better of the two.
+    On 718 development genomes: 241 such calls away from the GenBank gene, 1 on it
+    alone (psbN, HIGH).
+    """
+    if not ir_boundaries:
+        return feats
+    irs = [ir_boundaries[k] for k in ("IRa", "IRb") if ir_boundaries.get(k)]
+
+    def in_ir(f):
+        return any(min(e, r[1]) > max(s, r[0])
+                   for s, e in _coords.occupied_arcs(f, genome_len) for r in irs)
+
+    def ref_only(f):
+        return f.engine == "A" and REF_ONLY_NOTE in f.notes
+
+    supported = {f.gene_name for f in feats if f.gene_type == "CDS" and not ref_only(f)}
+    return [f for f in feats
+            if not (f.gene_type == "CDS" and ref_only(f) and f.flag != "HIGH"
+                    and f.gene_name in supported
+                    and f.gene_name not in _COPY_RULE_EXEMPT and not in_ir(f))]
 
 
 def _score_pooled(f, genome_seq, gene_catalog):
@@ -601,7 +641,7 @@ def _score_pooled(f, genome_seq, gene_catalog):
 
 def _select_pooled(feats, gene_catalog, ir_boundaries, genome_seq):
     try:
-        return _select(feats, gene_catalog, ir_boundaries, len(genome_seq))
+        return _select(feats, gene_catalog, ir_boundaries, len(genome_seq), genome_seq)
     except TypeError:
         return _select(feats, gene_catalog, ir_boundaries)
 
@@ -726,7 +766,7 @@ def pooled_candidates(engine_a, engine_b, genome_seq, gene_catalog,
             fallbacks[id(keep)] = fa if keep is fb else fb
 
     for fa in bins["A_only"]:
-        fa.notes.append("pooled: reference-only rescue")
+        fa.notes.append(REF_ONLY_NOTE)
         out.append(fa)
     for fb in bins["B_only"]:
         fb.notes.append("pooled: model-only")

@@ -21,6 +21,7 @@ from ..core.feature import Feature
 from ..core import trna_identity as _TI
 from ..core import coords as _coords
 from ..core import ambiguity as _ambiguity
+from ..identify.external import run_tool
 
 
 # ── Gene synonyms ─────────────────────────────────────────────────────────────
@@ -93,11 +94,11 @@ def _blast_cau_names(cau_feats, genome_seq, db_prefix):
                 sub = _coords.extract(genome_seq, ann, len(genome_seq) or None)
                 f.write(f">{i}\n{sub}\n")
             qfa = f.name
-        result = subprocess.run([
+        result = run_tool([
             "blastn", "-query", qfa, "-db", db_prefix,
             "-outfmt", "6 qseqid sseqid bitscore",
             "-word_size", "7", "-dust", "no", "-max_target_seqs", "5",
-        ], capture_output=True, text=True, timeout=60)
+        ], timeout=600)
     except (subprocess.SubprocessError, OSError):
         return {}
     finally:
@@ -218,7 +219,8 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
     The exact boundaries are pinned by full-length identity to the best-matching
     reference protein — loose consensus alone cannot localise the internal exon
     boundaries of this divergent gene. All coordinates are returned in the genome
-    frame. Returns (identity, exon2_genomic, exon3_genomic) or None.
+    frame. Returns (identity, exon2_genomic, exon3_genomic) or None; exon3_genomic is None where
+    exons 2 and 3 are one.
     """
     e1s, e1e, e1st = exon1
     e1c = _coding_of(genome, e1s, e1e, e1st, len(genome))
@@ -253,11 +255,11 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
         reverse=True,
     )[:2]
     vlen = len(view)
+    _placed = lambda b: b and (b[0], tomap(*b[1]), b[2] and tomap(*b[2]))
     # Both IR copies normally give the same view; the second one is then already solved.
     key = (view, e1c)
     if cache is not None and key in cache:
-        best = cache[key]
-        return best and (best[0], tomap(*best[1]), tomap(*best[2]))
+        return _placed(cache[key])
     matchers = [difflib.SequenceMatcher(None, "", r, autojunk=False) for r in cand_refs]
     best = None
     # First with the donor of a group II intron (GTGYG), then with any GT, which must then fit
@@ -295,9 +297,23 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
                         if idn >= 0.85 and (best is None or idn > best[0]
                                              + (0 if best[3] == motif else margin)):
                             best = (idn, (s2, e2), (a3, e3), motif)
+    # Some lineages have lost the intron between exons 2 and 3: the frame then runs from exon 2 to
+    # the stop codon and fits the reference better than any exon 3 (an "exon 3" of 11 bp was
+    # written there). Where a group II donor was found the intron is real, however well the first
+    # codons of the intron happen to fit.
+    for s2 in range(max(0, a0 - 12), a0 + 40, 3) if best is None or not best[3] else ():
+        prot = _translate_orf(e1c + view[s2:s2 + 330], rps12_starts)
+        n = prot.find("*")
+        e2 = s2 + 3 * (n + 1) - len(e1c)
+        if n < 0 or prot[:1] != "M" or len(e1c) % 3 or e2 - s2 < 204:
+            continue
+        idn = max(difflib.SequenceMatcher(None, prot[:n], r, autojunk=False).ratio()
+                  for r in cand_refs)
+        if idn >= 0.85 and (best is None or idn > best[0]):
+            best = (idn, (s2, e2), None, True)
     if cache is not None:
         cache[key] = best
-    return best and (best[0], tomap(*best[1]), tomap(*best[2]))
+    return _placed(best)
 
 
 def _load_rps12_refs(protein_db):
@@ -351,10 +367,9 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
     else:
         e1_feats = list(rps12)
     if not e1_feats:
-        # No 5' exon in the LSC (IR-lacking or IR-boundary mis-call): reconstruction
-        # is impossible, and the raw fragments are disconnected single-exon pieces
-        # that never match a trans-spliced reference — pure false positives.
-        return other, ["rps12: no LSC exon1; dropped %d raw fragment(s)" % len(rps12)]
+        # An inverted repeat that has expanded over exon 1 holds it in two copies. Any fragment
+        # may then be the 5' exon; the test for Met below decides.
+        e1_feats = list(rps12)
 
     # Among those, prefer a fragment that actually looks like exon1: its own
     # translation starts with Met.
@@ -409,7 +424,8 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
     if not _regions:
         _regions = [("whole", (0, glen or len(genome_seq)))]
     solved = {}
-    for region, coords in _regions:
+
+    def _search(region, coords, cut_exon1):
         hits = run_exonerate_region(genome_seq, rep, "rps12", "rps12_ref",
                                     coords[0], coords[1], genome_len=glen)
         # The anchor must be the 3' block, never exon1 itself. Searching a whole
@@ -418,23 +434,40 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
         # reconstruction could not succeed. In the IR case exon1 lies in the LSC
         # and no IR hit overlaps it, so this filter is a no-op there.
         _e1s, _e1e = exon1[0], exon1[1]
-        hits = [h for h in hits if not (h.start < _e1e and h.end > _e1s)]
+        clear = lambda s, e: not (s < _e1e and e > _e1s)
+        if cut_exon1:
+            kept = []
+            for h in hits:
+                arcs = h.exons or [(h.start, h.end)]
+                rest = sorted(x for x in arcs if clear(*x))
+                if not rest:
+                    continue
+                # The junction may be drawn inside a codon: the bases missing from the last codon
+                # on exon 1 are the first ones of the rest, and the frame begins after them.
+                shift = -sum(e - s for s, e in arcs if not clear(s, e)) % 3
+                h.start = rest[0][0] + (shift if h.strand == 1 else 0)
+                h.end = rest[-1][1] - (shift if h.strand == -1 else 0)
+                h.exons = rest
+                kept.append(h)
+            hits = kept
+        hits = [h for h in hits if clear(h.start, h.end)]
         if not hits:
-            continue
+            return
         # The shared ambiguity policy: rank on alignment identity alone, collapse
         # hits describing the same span, and if several still rank equally take a
         # stable representative rather than whichever Exonerate emitted first.
         import hashlib as _hl
         hit, _hit_alts, _hit_amb, _hit_ord = _ambiguity.resolve(
             hits,
-            evidence=lambda h: h.s_ref,
+            # of equals, the one in this repeat copy, not one in the 2 kb read beside it
+            evidence=lambda h: (h.s_ref, _coords.feature_in_region(h, coords, glen)),
             digest=lambda h: _hl.sha256(
                 _coords.extract(genome_seq, h, glen).encode()).hexdigest(),
             model=lambda h: (h.start, h.end, h.strand))
         anchor = hit.start if hit.strand == 1 else hit.end
         res = _reconstruct_rps12_copy(genome_seq, exon1, hit.strand, anchor, refs, solved)
         if not res:
-            continue
+            return
         idn, e2, e3 = res
         # Any of the three exons may cross the origin, in which case it occupies
         # two arcs; each arc is listed separately, in transcription order, carrying
@@ -443,7 +476,7 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
         # everything downstream.
         parts, pstr = [], []
         for (ps, pe), pst in (((exon1[0], exon1[1]), exon1[2]),
-                              (e2, hit.strand), (e3, hit.strand)):
+                              (e2, hit.strand), (e3, hit.strand))[:3 if e3 else 2]:
             arcs = _coords.region_arcs(ps, pe, glen)
             # An exon split by the origin is transcribed tail-first on the plus
             # strand and head-first on the minus, exactly as core.coords orders a
@@ -466,6 +499,15 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
         feat.has_intron = True
         feat.is_trans_spliced = True
         built.append(feat)
+
+    for region, coords in _regions:
+        _search(region, coords, False)
+    if not built:
+        # Without an inverted repeat all three exons can lie on one strand. Exonerate then joins
+        # them over up to 100 kb, the one alignment overlaps exon 1, and it was thrown away whole:
+        # rps12 was absent from 14 of 38 gymnosperms and from legumes that lost the repeat. The
+        # part on exon 1 is cut off instead. The 3' exons can also lie outside the repeat.
+        _search("whole", (0, glen or len(genome_seq)), True)
 
     if not built:
         # Reconstruction failed for every IR copy (commonly because Engine A's raw
@@ -932,6 +974,15 @@ def _settle_first_exon(feat, genome_seq):
     view = (win.seq if st == 1 else _rc(win.seq)).upper()
     codon = lambda i: view[pad + 3 * i:pad + 3 * i + 3]
     first, starts = codon(0), _valid_starts(gene)
+    if gene == "ndhB":
+        # MIWHVQNENFILDSTRIFMKAFHLL: where the third codon has become a stop, translation can
+        # only begin at the second methionine, and so it does in GenBank (34 of 34 genomes).
+        stops = [k for k in range(1, 10) if codon(k) in _STOPS]
+        shift = next((k for k in range(stops[-1] + 1, 40) if codon(k) == "ATG"), 0) if stops else 0
+        if shift:
+            _move_5p(feat, genome_seq, -3 * shift)
+            feat.notes.append("start codon moved by %+d codon(s), past an in-frame stop" % shift)
+            return shift
     if first in ("GTG", "ACG") or first in starts:
         return 0
     found = []
@@ -1154,9 +1205,24 @@ def complete_single_exon_orfs(annotations, genome_seq, gene_catalog, protein_db=
             feat.exons = []                       # drop spurious intron; outer span kept
         if _complete_orf(feat, genome_seq, profile, median_len, refs):
             changes.append("%s: ORF boundary completed" % gene)
+        elif multi and _one_frame(feat, genome_seq):
+            # Both ends were right already, or no better start was found. The gap is still no
+            # intron: the frame runs through it, and it is an insertion of this lineage. Putting
+            # the "intron" back cut 141 to 2475 bp out of accD or rpl22 in one genome of forty.
+            feat.exons = _coords.region_arcs(feat.start, feat.end, len(genome_seq))
+            feat.has_intron = False
+            feat.notes.append("one open frame over the whole gene; the gap in the alignment is "
+                              "not an intron")
+            changes.append("%s: false intron closed" % gene)
         elif multi:
-            feat.exons = saved                    # nothing improved — restore
+            feat.exons = saved                    # no single frame: leave the alignment as it is
     return annotations, changes
+
+
+def _one_frame(feat, genome_seq):
+    """True when the outer span of `feat` is whole codons without a stop before the last one."""
+    seq = _coding_of(genome_seq, feat.start, feat.end, feat.strand)
+    return len(seq) > 0 and len(seq) % 3 == 0 and "*" not in _translate(seq)[:-1]
 
 
 # ── frame-broken CDS rescue ───────────────────────────────────────────────────
@@ -1573,6 +1639,110 @@ def handle_ycf1(annotations, genome_seq, ir_boundaries, gene_catalog=None):
         changes.append("ycf1: dropped %d unrecoverable fragment(s)" % n_dropped)
 
     return other + kept, changes
+
+
+# ── broken genes ──────────────────────────────────────────────────────────────
+_CHL_GENES = {"chlB", "chlL", "chlN"}
+
+
+def _has_start(feat, genome_seq):
+    """The first codon is a start codon, or one that RNA editing makes into one."""
+    from ..core.finalize import TABLE11_STARTS, start_needs_editing
+    first = _coords.extract(genome_seq, feat, len(genome_seq))[:3].upper()
+    return first in TABLE11_STARTS or start_needs_editing(feat.gene_name, first)
+
+
+def _reads_through(feat, genome_seq):
+    """Start codon, whole codons, no stop inside, stop at the end."""
+    seq = _coords.extract(genome_seq, feat, len(genome_seq)).upper()
+    codons = [seq[i:i + 3] for i in range(0, len(seq) - 2, 3)]
+    return (len(codons) > 1 and len(seq) % 3 == 0 and codons[-1] in _STOPS
+            and not any(c in _STOPS for c in codons[:-1]) and _has_start(feat, genome_seq))
+
+
+_RRNA_WHOLE = 0.8         # of the longest copy in the genome, and of the usual length
+_RRNA_LENGTH = {"rrn16": 1491, "rrn23": 2810, "rrn4.5": 103, "rrn5": 121}
+
+
+def mark_cut_rrna(annotations, genome_seq):
+    """Mark an rRNA copy that lacks a good part of the gene beside a longer copy of it.
+
+    Rearranged plastomes, above all of Geraniaceae, hold the first 400 to 1000 bp of rrn16 once
+    more (Monsonia marlothii NC_029830.1, 981 of 1503 bp), and that was written as a gene.
+    Both yardsticks are needed: where the other copy is drawn too long, the right one is the shorter
+    (rrn5, 120 and 273 bp); and algal genes are found in part, in both copies alike. A copy that a
+    run of N or position 1 cuts short is a gene and stays one.
+    Returns [(gene, reason)].
+    """
+    glen, marked, longest = len(genome_seq), [], {}
+    rrna = [a for a in annotations if a.gene_type == "rRNA" and not a.is_pseudogene]
+    size = lambda a: _coords.spliced_length(a, glen)
+    for a in rrna:
+        longest[a.gene_name] = max(longest.get(a.gene_name, 0), size(a))
+    for a in rrna:
+        whole = longest[a.gene_name]
+        if size(a) >= _RRNA_WHOLE * min(whole, _RRNA_LENGTH.get(a.gene_name, 0)):
+            continue
+        if a.start > a.end or a.start <= 10 or a.end >= glen - 10:
+            continue
+        if "N" * 10 in genome_seq[max(0, a.start - 60):a.end + 60].upper():
+            continue
+        why = "incomplete copy, %d of %d bp" % (size(a), whole)
+        a.is_pseudogene, a.pseudogene_reason, a.flag = True, why, "MEDIUM"
+        marked.append((a.gene_name, "pseudogene, " + why))
+    return marked
+
+
+def mark_pseudogenes(annotations, genome_seq, ir_boundaries=None):
+    """Mark the CDS that cannot be a gene, after every repair has had its chance.
+
+    Three cases only, measured on development genomes (parked/release_3.2.0/audit/ and review2/):
+    - infA without an open reading frame. It has been lost many times in seed plants. Of 174
+      such calls GenBank has a pseudogene at 86, nothing at 35, and at 50 a "CDS" that is one
+      piece of 60 to 230 bp of the broken frame.
+    - a broken copy that is shorter than another, intact copy of its gene: 33 of 38 are not
+      annotated in GenBank and 3 are pseudogenes.
+    - a copy without a start codon outside the inverted repeat, whatever its length, when another
+      copy is intact: the rpl23 remnant between rbcL and psaI in grasses, as long as the gene in
+      the repeats, was written as a third rpl23. A copy in the repeat is left alone: the three
+      such copies seen are a CDS in GenBank, with other ends.
+    Any other broken CDS keeps its CDS and its NEEDS_REVIEW flag: half of them are genes whose
+    ends were placed wrongly, not pseudogenes. rps12 and ycf1 have rules of their own.
+
+    Flowering plants only. In ferns, lycophytes and hornworts RNA editing removes stop codons,
+    and a frame that looks broken in the DNA is a gene: 9 of 12 such infA calls are a CDS in GenBank.
+    Those genomes are known by their chlB, chlL and chlN genes, which flowering plants have lost.
+    Returns [(gene, reason)].
+    """
+    glen, marked = len(genome_seq), mark_cut_rrna(annotations, genome_seq)
+    if len(_CHL_GENES & {a.gene_name for a in annotations}) > 1:
+        return marked
+    cds = [a for a in annotations if a.gene_type == "CDS" and not a.is_pseudogene
+           and a.gene_name not in ("rps12", "ycf1")]
+    whole = {id(a): _reads_through(a, genome_seq) for a in cds}
+    size = lambda a: _coords.spliced_length(a, glen)
+    repeat = [arc for name in ("IRb", "IRa") if (ir_boundaries or {}).get(name)
+              for arc in _coords.region_arcs(*ir_boundaries[name], glen)]
+
+    def remnant(a):
+        """No start codon, and clear of a known inverted repeat."""
+        return (bool(repeat) and not _has_start(a, genome_seq)
+                and not any(s < e2 and s2 < e for s, e in _coords.occupied_arcs(a, glen)
+                            for s2, e2 in repeat))
+
+    for a in cds:
+        if whole[id(a)]:
+            continue
+        if a.gene_name == "infA":
+            why = "no open reading frame"
+        elif any(whole[id(b)] and b.gene_name == a.gene_name
+                 and (size(a) < 0.95 * size(b) or remnant(a)) for b in cds):
+            why = "broken copy; another copy of the gene is intact"
+        else:
+            continue
+        a.is_pseudogene, a.pseudogene_reason, a.flag = True, why, "MEDIUM"
+        marked.append((a.gene_name, "pseudogene, " + why))
+    return marked
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

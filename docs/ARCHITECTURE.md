@@ -1,6 +1,6 @@
 # Plastanno architecture
 
-Current as of 3.2.0. Where this document and the code disagree, the code is
+Current as of 3.2.1. Where this document and the code disagree, the code is
 right — the previous version of this file described the pre-3.0.0 scoring and
 was three months stale.
 
@@ -77,6 +77,29 @@ comes back unchanged, so nothing that would have been output can move or vanish.
 After the final QC, a rescued CDS that is flagged NEEDS_REVIEW or contains an
 in-frame stop is withdrawn (`reconcile.revoke_implausible_rescues`). ndhA is the
 gene this most often recovers.
+
+**No second copy from Engine A alone (3.2.1).** Engine B searches the whole genome,
+so a true second copy of a CDS is found by both engines. A copy that only Engine A
+reports is dropped when Engine B supports the gene elsewhere, unless the copy touches
+an inverted repeat or is HIGH (`reconcile.drop_unsupported_copies`; ycf1 and rps12 are
+left to step 6).
+
+**Intron-bearing tRNA (3.2.1).** Before the tRNA sources are merged, a call with an intron is
+dropped when the exons of none of the intron-bearing genes can be placed there
+(`intron_refine.drop_false_pairs`): the best donor fits at 1.86 or more of 2.0 at every true locus
+and at 1.28 or less at the false ones. A gene that no source reports is then searched by its
+exons, with an intron of up to 6 kb for trnK-UUU (`find_lost_pairs`). The strand of a recovered
+pair is the one most donors fit.
+
+**Pseudogenes (3.2.1).** After the last repair, `special_cases.mark_pseudogenes` marks infA without
+an open reading frame, a broken copy that is shorter than an intact copy of the same gene, and a
+copy without a start codon outside the inverted repeat beside an intact one (the rpl23 of grasses
+between rbcL and psaI). An rRNA copy that is cut short beside a complete one is marked too.
+Every other broken CDS stays a CDS flagged NEEDS_REVIEW.
+
+**External programs (3.2.1).** All are run through `identify/external.run_tool`, which raises
+`ToolError` when the program is missing or returns an error. Only the panel of `refine_splice`
+goes on without BLAST, with a warning, and tRNAscan-SE has its own check.
 
 ## Provenance
 

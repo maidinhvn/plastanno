@@ -26,7 +26,7 @@ def _require_database():
     ~266 MB database, so without this guard the first `plastanno run` dies deep in
     the pipeline with an opaque BLAST error. Fail early with the exact fix instead.
     """
-    from plastanno.paths import database_ready, db_root
+    from plastanno.paths import database_ready, db_root, missing_database_files
     if not database_ready():
         print("ERROR: reference database not found (looked in: %s)" % db_root())
         print()
@@ -36,6 +36,16 @@ def _require_database():
         print("    plastanno fetch-db")
         print()
         print("(or set $PLASTANNO_DB to a directory that already holds it).")
+        sys.exit(1)
+    missing = missing_database_files()
+    if missing:
+        print("ERROR: the reference database in %s is incomplete, or older than version 3.0.0."
+              % db_root())
+        print("Not found: %s" % ", ".join(missing))
+        print()
+        print("Download it again with:")
+        print()
+        print("    plastanno fetch-db --force")
         sys.exit(1)
 
 
@@ -77,11 +87,21 @@ def cmd_run(args):
     return result
 
 
+def genome_files(input_dir):
+    """The FASTA files of a directory, by their usual endings."""
+    return sorted(p for p in Path(input_dir).glob("*")
+                  if p.suffix.lower() in (".fasta", ".fa", ".fna", ".fas"))
+
+
+def folder_name(path, all_paths):
+    """The output folder of one genome: a.fasta gives a/, but a.fasta and a.fa keep their endings."""
+    return path.stem if sum(p.stem == path.stem for p in all_paths) == 1 else path.name
+
+
 def cmd_batch(args):
     """Annotate multiple plastomes in a directory."""
     input_dir = Path(args.input_dir)
-    fastas    = sorted(input_dir.glob("*.fasta")) + \
-                sorted(input_dir.glob("*.fa"))
+    fastas    = genome_files(input_dir)
 
     if not fastas:
         print(f"ERROR: No FASTA files in {input_dir}")
@@ -99,7 +119,7 @@ def cmd_batch(args):
             from plastanno.pipeline import run
             result = run(
                 input_fasta = str(fa),
-                output_dir  = str(output / fa.stem),
+                output_dir  = str(output / folder_name(fa, fastas)),
                 threads     = args.threads,
                 no_plot     = args.no_plot,
                 reference   = args.reference,
@@ -198,15 +218,10 @@ def main():
         help="taxon name written to ORGANISM/DEFINITION//organism; required for GenBank submission")
     run_parser.add_argument("--exon-mode",
         choices=["legacy", "aragorn"], default="aragorn",
-        help="where intron-bearing tRNA exon boundaries come from. aragorn "
-             "(default): ARAGORN's own structural intron call. legacy: the "
-             "exon-database BLAST call, kept for reproducing the frozen "
-             "benchmark record. The former "
-             "structural intron call, which outranks the exon DB for this locus "
-             "class only. Measured over 238 intron loci, the exon DB scores 4.35/7 "
-             "on acceptor-stem validity against ARAGORN's 6.51/7 and the "
-             "references' 6.58/7. Detection and inventory are unchanged; no extra "
-             "runtime, since ARAGORN already runs.")
+        help="which call of an intron-bearing tRNA is preferred when two programs "
+             "report the same one. aragorn (default): ARAGORN's structural call. "
+             "legacy: the BLAST call against the exon database, kept for "
+             "comparison with older versions.")
     run_parser.add_argument("--intron-mode",
         choices=["legacy", "glocal"], default="glocal",
         help="boundaries for the seven intron-bearing tRNA (trnA-UGC, trnI-GAU, "
@@ -230,8 +245,8 @@ def main():
              "families: acceptor stem +1.124 [+1.065, +1.182] on the intron-free "
              "class, and +1.163 restricted to families absent from development; "
              "intron-bearing loci, CDS, rRNA and the tRNA inventory all unmoved. "
-             "Costs roughly 4x runtime and REQUIRES tRNAscan-SE on PATH, which is "
-             "checked before the run starts. legacy: ARAGORN/exon-DB boundaries, "
+             "Requires tRNAscan-SE on PATH, which is checked before the run starts. "
+             "legacy: ARAGORN/exon-DB boundaries, "
              "no extra dependency, and what reproduces the frozen benchmark record.")
     run_parser.add_argument("--mode",
         choices=["legacy", "pooled"], default="pooled",
@@ -267,15 +282,10 @@ def main():
         help="taxon name written to ORGANISM/DEFINITION//organism; required for GenBank submission")
     batch_parser.add_argument("--exon-mode",
         choices=["legacy", "aragorn"], default="aragorn",
-        help="where intron-bearing tRNA exon boundaries come from. aragorn "
-             "(default): ARAGORN's own structural intron call. legacy: the "
-             "exon-database BLAST call, kept for reproducing the frozen "
-             "benchmark record. The former "
-             "structural intron call, which outranks the exon DB for this locus "
-             "class only. Measured over 238 intron loci, the exon DB scores 4.35/7 "
-             "on acceptor-stem validity against ARAGORN's 6.51/7 and the "
-             "references' 6.58/7. Detection and inventory are unchanged; no extra "
-             "runtime, since ARAGORN already runs.")
+        help="which call of an intron-bearing tRNA is preferred when two programs "
+             "report the same one. aragorn (default): ARAGORN's structural call. "
+             "legacy: the BLAST call against the exon database, kept for "
+             "comparison with older versions.")
     batch_parser.add_argument("--intron-mode",
         choices=["legacy", "glocal"], default="glocal",
         help="boundaries for the seven intron-bearing tRNA (trnA-UGC, trnI-GAU, "
@@ -299,8 +309,8 @@ def main():
              "families: acceptor stem +1.124 [+1.065, +1.182] on the intron-free "
              "class, and +1.163 restricted to families absent from development; "
              "intron-bearing loci, CDS, rRNA and the tRNA inventory all unmoved. "
-             "Costs roughly 4x runtime and REQUIRES tRNAscan-SE on PATH, which is "
-             "checked before the run starts. legacy: ARAGORN/exon-DB boundaries, "
+             "Requires tRNAscan-SE on PATH, which is checked before the run starts. "
+             "legacy: ARAGORN/exon-DB boundaries, "
              "no extra dependency, and what reproduces the frozen benchmark record.")
     batch_parser.add_argument("--mode",
         choices=["legacy", "pooled"], default="pooled")
@@ -323,9 +333,11 @@ def main():
         # exit non-zero so a script, a workflow or a batch caller sees it. The
         # traceback is suppressed because the message already names every file.
         from plastanno.output.verify import OutputError
+        from plastanno.identify.external import ToolError
+        from plastanno.pipeline import InputError
         try:
             cmd_run(args)
-        except OutputError as e:
+        except (InputError, OutputError, ToolError) as e:
             print("\nERROR: %s" % e, file=sys.stderr)
             sys.exit(1)
     elif args.command == "batch":

@@ -51,6 +51,26 @@ def _populate_proteins(annotations, genome_seq, genome_len=None):
         ann.protein = aa
 
 
+def merge_same_calls(annotations):
+    """One call for one gene model: of two calls with the same gene, strand and exons the more
+    confident one stays. Returns (annotations, dropped).
+
+    Two fragments of one gene pass the selection as two loci, and the completion of their open
+    frames then puts both on the same coordinates (chlB and chlN outside the flowering plants,
+    written twice since 3.0.1).
+    """
+    best = {}
+    for a in annotations:
+        k = (a.gene_type, a.gene_name, a.strand, a.start, a.end,
+             tuple(sorted(a.exons or [(a.start, a.end)])))
+        if k not in best or (a.is_pseudogene, -a.confidence) < (best[k].is_pseudogene,
+                                                                -best[k].confidence):
+            best[k] = a
+    keep = {id(a) for a in best.values()}
+    return ([a for a in annotations if id(a) in keep],
+            [a for a in annotations if id(a) not in keep])
+
+
 def finalize_qc(annotations, genome_seq, boundary_conflict_bp=None, genome_len=None):
     """Run every content-changing check, once, before output.
 

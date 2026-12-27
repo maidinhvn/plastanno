@@ -50,6 +50,7 @@ from pathlib import Path
 from Bio import Align
 
 from ..core import coords as _coords
+from ..core.feature import Feature
 
 # The complete set. Plastid group II introns in tRNA occur in these genes and
 # no others, which is what makes this a closed catalogue rather than a de novo
@@ -67,7 +68,8 @@ _BARE = {"trnA": "trnA-UGC", "trnI": "trnI-GAU", "trnL": "trnL-UAA",
 PAD           = 200     # window grown around the existing call, each side
 N_DONORS      = 40      # donors sampled per locus, spread across the DB
 MIN_INTRON    = 250     # bp; the shortest plastid tRNA group II intron seen
-MAX_INTRON    = 3200    # bp; trnK-UUU's is the longest, ~2.5 kb
+MAX_INTRON    = 1300    # bp; trnI-GAU's is the longest of the six short ones, ~950 bp
+MAX_INTRON_K  = 6000    # bp; trnK-UUU's carries matK: 2.5 kb as a rule, up to 5.4 kb seen
 MIN_SPLICED   = 60      # a mature tRNA is 70-80 nt
 MAX_SPLICED   = 100
 VOTE_FRACTION = 0.5     # share of best-scoring placements that get a vote
@@ -203,7 +205,11 @@ def _place(query, window):
     return (float(a.score), int(blocks[0][0]), int(blocks[-1][1]))
 
 
-def _pair_on_strand(window, e1, e2):
+def _max_intron(gene):
+    return MAX_INTRON_K if gene == "trnK-UUU" else MAX_INTRON
+
+
+def _pair_on_strand(window, e1, e2, max_intron=MAX_INTRON_K):
     """Place an exon pair on one strand. Returns (score, (s1,t1), (s2,t2))."""
     p1 = _place(e1, window)
     if p1 is None:
@@ -215,7 +221,7 @@ def _pair_on_strand(window, e1, e2):
     _, s2, t2 = p2
     if s2 <= t1:                                  # exon 2 must follow exon 1
         return None
-    if not (MIN_INTRON <= s2 - t1 <= MAX_INTRON):
+    if not (MIN_INTRON <= s2 - t1 <= max_intron):
         return None
     if not (MIN_SPLICED <= (t1 - s1) + (t2 - s2) <= MAX_SPLICED):
         return None
@@ -270,6 +276,12 @@ LOOP_INTRON_GENES = frozenset(("trnA-UGC", "trnI-GAU", "trnL-UAA", "trnK-UUU", "
 _PAIRS = frozenset(("GC", "CG", "AT", "TA", "GT", "TG"))
 
 
+# A junction is moved only for a stem of at least four pairs. In 1,186 of 1,204 moves on 938 old genomes
+# it had four or five. The rest were chance stems of two or three; 15 were trnL-UAA of ferns, whose
+# anticodon is CAA in the DNA and becomes UAA by RNA editing.
+MIN_STEM = 4
+
+
 def _anticodon_stem(e1, e2, anticodon):
     """Base pairs, 0 to 5, that close a 7-nt anticodon loop once the exons are joined.
 
@@ -306,12 +318,12 @@ def _settle_junction(vote, placements, window, strand, gene):
 
     options = [(pairs(a, b), left[a] + right[b], -abs(a - t1) - abs(b - s2), a, b)
                for a in left for b in right
-               if s1 < a < b < t2 and MIN_INTRON <= b - a <= MAX_INTRON
+               if s1 < a < b < t2 and MIN_INTRON <= b - a <= _max_intron(gene)
                and MIN_SPLICED <= (a - s1) + (t2 - b) <= MAX_SPLICED]
     if not options:
         return vote
     best = max(options)
-    if best[0] <= pairs(t1, s2):
+    if best[0] < MIN_STEM or best[0] <= pairs(t1, s2):
         return vote
     return [(s1, best[3]), (best[4], t2)]
 
@@ -410,6 +422,28 @@ SURE_FIT = 1.9          # from here the ends of the intron are not asked for
 _INTRON_ENDS = re.compile("GTG[CT]G.*A[CT]$", re.S)
 
 
+def _fitting_pair(view, donors, max_intron):
+    """The exon pair the donors agree on in `view`, read 5' to 3'.
+
+    Returns (donors that fit, mean fit of the voters, pair) when the pair passes, else None:
+    the donors fit nearly base for base, or they fit well and the intron has the ends of a
+    group II intron.
+    """
+    placed = []
+    for _acc, a, b in donors:
+        r = _pair_on_strand(view, a, b, max_intron)
+        if r:
+            placed.append((r[0] / float(len(a) + len(b)), r[1], r[2]))
+    pair = _vote(placed)
+    if pair is None:
+        return None
+    voters = _voters(placed)
+    fit = sum(p[0] for p in voters) / len(voters)
+    if fit >= SURE_FIT or fit >= MIN_FIT and _INTRON_ENDS.match(view[pair[0][1]:pair[1][0]]):
+        return sum(p[0] >= MIN_FIT for p in placed), fit, pair
+    return None
+
+
 def recover_exon_pair(annotations, genome_seq, exon_db, glen, diagnostics=None):
     """Find both exons of an intron-bearing tRNA that was called as one piece.
 
@@ -432,27 +466,21 @@ def recover_exon_pair(annotations, genome_seq, exon_db, glen, diagnostics=None):
         gene = of(f)
         if gene is None or gene == "trnG-GCC" or not single(f) or not donors_by_gene.get(gene):
             continue
-        reach = MAX_INTRON if gene == "trnK-UUU" else 1300
+        reach = _max_intron(gene)
         if _coords.region_length(f.start, f.end, glen) + 2 * reach >= glen:
             continue
         win = _coords.open_window(g, f.start, f.end, glen, buffer=reach)
-        best = None
+        # The strand is the one most donors fit, not the one with the best mean: a few records
+        # of the reference sets hold the reverse complement, and three of those fitting base
+        # for base once outscored 38 correct ones, which wrote trnG-UCC on the wrong strand.
+        best, n = None, len(win.seq)
         for strand in (1, -1):
-            view = win.seq if strand == 1 else _rc(win.seq)
-            placed = []
-            for _acc, a, b in _sample(donors_by_gene[gene], N_DONORS):
-                r = _pair_on_strand(view, a, b)
-                if r:
-                    placed.append((r[0] / float(len(a) + len(b)), r[1], r[2]))
-            pair = _vote(placed)
-            if pair is None:
-                continue
-            fit = sum(p[0] for p in _voters(placed)) / len(_voters(placed))
-            (s1, t1), (s2, t2) = pair
-            if (fit >= SURE_FIT or fit >= MIN_FIT and _INTRON_ENDS.match(view[t1:s2])) \
-                    and (best is None or fit > best[0]):
-                n = len(view)
-                best = (fit, strand, pair if strand == 1 else [(n - t2, n - s2), (n - t1, n - s1)])
+            got = _fitting_pair(win.seq if strand == 1 else _rc(win.seq),
+                                _sample(donors_by_gene[gene], N_DONORS), reach)
+            if got and (best is None or got[:2] > best[0]):
+                (s1, t1), (s2, t2) = got[2]
+                best = (got[:2], strand, got[2] if strand == 1
+                        else [(n - t2, n - s2), (n - t1, n - s1)])
         if best is None:
             continue
         ivs = [win.interval(a, b) for a, b in best[2]]
@@ -475,3 +503,104 @@ def recover_exon_pair(annotations, genome_seq, exon_db, glen, diagnostics=None):
         diagnostics.append("%d intron-bearing tRNA called as one piece now have both exons; "
                            "%d duplicate call(s) dropped" % (recovered, len(dropped)))
     return recovered, dropped
+
+
+FALSE_FIT = 1.3         # score per base, of 2.0, that the best donor reaches at any true locus
+
+
+def drop_false_pairs(trnas, genome_seq, exon_db, glen):
+    """Drop the calls with an intron that no known exon pair fits.
+
+    ARAGORN is asked for introns and reports some in chance matches: trnS-UGA, trnD-GUC or
+    trnM-CAU with an "intron", in seed plants mostly inside ndhF. Only the genes of
+    INTRON_TRNA_GENES have an intron in a plastome, so at a true locus the exons of one of
+    them can be placed. The name is not asked for: ARAGORN misreads some anticodons.
+    Must run before the sources are merged, where a call with an intron outranks the others.
+    """
+    donors_by_gene = load_donors(exon_db)
+    if not donors_by_gene:
+        return list(trnas), []
+    g = str(genome_seq).upper()
+    kept, dropped = [], []
+    for f in trnas:
+        arcs = sorted(f.exons) if getattr(f, "exons", None) else []
+        if (_coords.biological_exon_count(arcs, glen) < 2
+                or _coords.region_length(f.start, f.end, glen) + 2 * PAD >= glen):
+            kept.append(f)
+            continue
+        window = _coords.open_window(g, f.start, f.end, glen, buffer=PAD).seq
+        own = canonical_gene(f.gene_name)
+        genes = sorted(donors_by_gene, key=lambda x: (x != own, x))
+        # one donor at a time: the first that fits settles it, usually the very first
+        fits = any(p[0] >= FALSE_FIT for gene in genes
+                   for donor in _sample(donors_by_gene[gene], N_DONORS)
+                   for p in _placements(window, [donor]))
+        (kept if fits else dropped).append(f)
+    return kept, dropped
+
+
+SEED = 12               # bases of a donor exon that must be found exactly
+
+
+def _seed_sites(view, exons):
+    """[(first, last position, seeds)] of the places where the exons share SEED bases with `view`."""
+    count = Counter(k for e in exons for k in {e[i:i + SEED] for i in range(len(e) - SEED + 1)})
+    seeds = {k for k, n in count.items() if n > 1 or len(exons) < 20}
+    sites = []
+    for i in range(len(view) - SEED + 1):
+        if view[i:i + SEED] in seeds:
+            if sites and i - sites[-1][1] <= SEED:
+                sites[-1][1], sites[-1][2] = i, sites[-1][2] + 1
+            else:
+                sites.append([i, i, 1])
+    return sites
+
+
+def find_lost_pairs(trnas, genome_seq, exon_db, glen):
+    """Intron-bearing tRNAs that no caller reported, found from the donor exons.
+
+    trnK-UUU was missed in 15 of 697 genomes although both exons were intact: ARAGORN gives up
+    on an intron of about 3 kb, and the BLAST search of the exon database returns its first 500
+    subjects only, none of them trnK. Runs for a gene that is absent altogether, so it can add
+    a gene but not touch one. Returns new features.
+    """
+    donors_by_gene = load_donors(exon_db)
+    g = str(genome_seq).upper()
+    present = {canonical_gene(f.gene_name) for f in trnas}
+    taken = [(iv, f.strand) for f in trnas for iv in (f.exons or [(f.start, f.end)])]
+    found = []
+    for gene in sorted(donors_by_gene):
+        if gene in present or gene == "trnG-GCC":            # no intron in seed plants
+            continue
+        pool, reach, cands = donors_by_gene[gene], _max_intron(gene), []
+        for strand in (1, -1):
+            view = g if strand == 1 else _rc(g)
+            second = _seed_sites(view, [b for _acc, _a, b in pool])
+            for a in _seed_sites(view, [a for _acc, a, _b in pool]):
+                cands += [(a[2] + b[2], strand, a[0], b[1]) for b in second
+                          if MIN_INTRON <= b[0] - a[1] <= reach + 60]
+        cands.sort(key=lambda c: (-c[0], c[1], c[2]))
+        hits = []
+        for _n, strand, lo, hi in cands[:6]:
+            view = g if strand == 1 else _rc(g)
+            lo = max(0, lo - 60)
+            got = _fitting_pair(view[lo:hi + SEED + 60], _sample(pool, N_DONORS), reach)
+            if got is None:
+                continue
+            ivs = [(a + lo, b + lo) for a, b in got[2]]
+            if strand == -1:
+                ivs = [(glen - b, glen - a) for a, b in reversed(ivs)]
+            if not any(st == strand and min(b, e) > max(a, s)
+                       for a, b in ivs for (s, e), st in taken):
+                hits.append((got[:2], strand, ivs))
+        hits.sort(key=lambda h: (-h[0][0], -h[0][1], h[2]))
+        both = gene in ("trnA-UGC", "trnI-GAU")              # one copy in each repeat
+        for (_n, fit), strand, ivs in hits:
+            mine = [f for f in found if f.gene_name == gene]
+            if mine and (not both or len(mine) > 1 or mine[0].strand == strand):
+                continue
+            found.append(Feature(
+                gene_name=gene, gene_type="tRNA", start=ivs[0][0], end=ivs[1][1], strand=strand,
+                exons=ivs, has_intron=True, engine="B", s_model=round(fit / 2, 3),
+                notes=["both exons found with the exon database; no caller reported this gene"]))
+    return found

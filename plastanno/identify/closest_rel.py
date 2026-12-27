@@ -7,7 +7,6 @@ Improvements over v1:
 - Cleaner interface
 """
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import List, Dict
@@ -16,6 +15,7 @@ import pandas as pd
 
 
 from ..paths import db_root
+from .external import run_tool
 TRAIN_CSV = str(db_root() / "splits" / "train.csv")
 
 # Load taxonomy once at import
@@ -44,7 +44,7 @@ def _load_taxonomy():
 
 
 def find_closest_relatives(
-    query_fasta : str,
+    genome_seq  : str,
     blast_db    : str,
     gene_catalog: dict,
     top_n       : int = 10,
@@ -69,20 +69,22 @@ def find_closest_relatives(
           ]
         }
     """
-    result = subprocess.run([
-        "blastn",
-        "-query",        query_fasta,
-        "-db",           blast_db,
-        "-outfmt",
-        "6 sseqid pident qcovs bitscore",
-        "-max_target_seqs", str(top_n * 2),
-        "-num_threads",  str(threads),
-    ], capture_output=True, text=True)
-
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"BLASTN failed: {result.stderr}"
-        )
+    # The sequence as the pipeline read it, not the user's file: BLAST reads some files that
+    # Biopython accepts differently, or not at all.
+    with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False) as fh:
+        fh.write(">query\n%s\n" % genome_seq)
+    try:
+        result = run_tool([
+            "blastn",
+            "-query",        fh.name,
+            "-db",           blast_db,
+            "-outfmt",
+            "6 sseqid pident qcovs bitscore",
+            "-max_target_seqs", str(top_n * 2),
+            "-num_threads",  str(threads),
+        ])
+    finally:
+        os.unlink(fh.name)
 
     # Parse and deduplicate
     seen      = set()
