@@ -39,6 +39,9 @@ identifiers:
     value: "10.5281/zenodo.23073714"
     description: "Plastanno, all versions (Zenodo concept DOI)"
   - type: doi
+    value: "10.5281/zenodo.25672845"
+    description: "Plastanno 3.2.1"
+  - type: doi
     value: "10.5281/zenodo.25654372"
     description: "Plastanno 3.2.0"
   - type: doi
