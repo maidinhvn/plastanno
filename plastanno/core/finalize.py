@@ -33,7 +33,7 @@ def _populate_proteins(annotations, genome_seq, genome_len=None):
     CDS it is written next to.
     """
     from Bio.Seq import Seq
-    from .reconcile import SPECIAL_START_CODONS
+    from .reconcile import PLACED_START_CODONS, SPECIAL_START_CODONS
     for ann in annotations:
         if ann.gene_type != "CDS" or ann.is_pseudogene:
             continue
@@ -45,7 +45,8 @@ def _populate_proteins(annotations, genome_seq, genome_len=None):
         aa = str(Seq(seq).translate(table=11))
         if aa.endswith("*"):
             aa = aa[:-1]
-        starts = ("ATG",) + tuple(SPECIAL_START_CODONS.get(ann.gene_name, ()))
+        starts = ("ATG", *SPECIAL_START_CODONS.get(ann.gene_name, ()),
+                  *PLACED_START_CODONS.get(ann.gene_name, ()))
         if aa and seq[:3].upper() in starts and aa[0] != "M":
             aa = "M" + aa[1:]
         ann.protein = aa

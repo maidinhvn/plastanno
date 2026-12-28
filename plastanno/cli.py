@@ -14,6 +14,7 @@ Examples:
     plastanno batch genomes/ --output results/ --threads 8
 """
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -47,6 +48,14 @@ def _require_database():
         print()
         print("    plastanno fetch-db --force")
         sys.exit(1)
+
+
+def locus_tag_prefix(text):
+    """NCBI's rule for the prefix: 3 to 12 letters and digits, a letter first."""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2,11}", text):
+        raise argparse.ArgumentTypeError(
+            "%r is not a locus_tag prefix: 3 to 12 letters and digits, a letter first" % text)
+    return text
 
 
 def cmd_run(args):
@@ -83,6 +92,7 @@ def cmd_run(args):
         trna_mode   = args.trna_mode,
         exon_mode   = args.exon_mode,
         intron_mode = args.intron_mode,
+        locus_tag_prefix = args.locus_tag_prefix,
     )
     return result
 
@@ -216,6 +226,10 @@ def main():
     run_parser.add_argument("--organism",
         metavar="\"Genus species\"",
         help="taxon name written to ORGANISM/DEFINITION//organism; required for GenBank submission")
+    run_parser.add_argument("--locus-tag-prefix",
+        metavar="PREFIX", type=locus_tag_prefix,
+        help="locus_tag prefix that NCBI registered for this genome; the genes in the .tbl are "
+             "then numbered PREFIX_0001, PREFIX_0002, ... (default: no locus_tag)")
     run_parser.add_argument("--exon-mode",
         choices=["legacy", "aragorn"], default="aragorn",
         help="which call of an intron-bearing tRNA is preferred when two programs "

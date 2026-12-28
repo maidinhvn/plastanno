@@ -955,6 +955,34 @@ _NEAR_ATG = 30     # bp window for the nearest-ATG start fallback (divergent N-t
 _START_REACH = 60                 # codons searched each side for an ATG
 _PETN = re.compile("ATGGA[TC]AT")  # MDI, the first residues of petN
 
+# Two genes whose start was found by experiment, not by what most records say: start codon, first
+# residues of the protein, residues that may differ.
+#   ndhB  ribosome profiling of maize and Arabidopsis: no ribosome between the first ATG
+#         (MIWHVQNENFILDSTRIF) and the second, 18 codons on.
+#   psbC  translation in tobacco chloroplast extract begins at a GTG 12 codons after the ATG
+#         (Kuroda et al. 2007, doi 10.1093/pcp/pcm097).
+_KNOWN_START = {"ndhB": ("ATG", "MKAFHLLLF", 2), "psbC": ("GTG", "VETLFNG", 2)}
+_KNOWN_REACH = 40                 # codons searched each side for it
+_RPS18_REACH = 72                 # the repeats before the inner Met of the grasses: 66 codons
+
+
+def _known_start(gene, view, pad):
+    """Codons from the called start to the known one (_KNOWN_START), or None when it is not there.
+
+    `view` holds `pad` bases and then the called start. An in-frame stop is not crossed on the
+    way upstream; downstream it is left behind.
+    """
+    start, first, allowed = _KNOWN_START[gene]
+    found = []
+    for k in range(-_KNOWN_REACH, _KNOWN_REACH + 1):
+        i = pad + 3 * k
+        if view[i:i + 3] != start:
+            continue
+        differ = sum(a != b for a, b in zip(_translate(view[i:i + 3 * len(first)]), first))
+        if differ <= allowed and not any(view[j:j + 3] in _STOPS for j in range(i, pad, 3)):
+            found.append((differ, abs(k), k))
+    return min(found)[2] if found else None
+
 
 def _settle_first_exon(feat, genome_seq):
     """The first rule of settle_start for a gene with introns (ndhA, rpl2).
@@ -975,8 +1003,15 @@ def _settle_first_exon(feat, genome_seq):
     codon = lambda i: view[pad + 3 * i:pad + 3 * i + 3]
     first, starts = codon(0), _valid_starts(gene)
     if gene == "ndhB":
-        # MIWHVQNENFILDSTRIFMKAFHLL: where the third codon has become a stop, translation can
-        # only begin at the second methionine, and so it does in GenBank (34 of 34 genomes).
+        shift = _known_start(gene, view, pad)
+        if shift is not None:
+            if shift:
+                _move_5p(feat, genome_seq, -3 * shift)
+                feat.notes.append("start codon moved by %+d codon(s), %s to the ATG where "
+                                  "ribosomes start (MKAFHLLLF)" % (shift, first))
+            return shift
+        # Without it: where a codon near the start has become a stop, translation can only begin
+        # behind it.
         stops = [k for k in range(1, 10) if codon(k) in _STOPS]
         shift = next((k for k in range(stops[-1] + 1, 40) if codon(k) == "ATG"), 0) if stops else 0
         if shift:
@@ -1012,7 +1047,12 @@ def settle_start(feat, genome_seq):
       turns into AUG.
     - ycf1: GTG or ACG gives way to an ATG a few codons further on.
     - petN: of two ATGs up to three codons apart, the second, where the conserved MDIVSLAW begins.
-    In a gene with introns only the first of these rules applies, to its first exon.
+    - ndhB and psbC start where experiments found the start (_KNOWN_START), although most GenBank
+      records have the ATG before it.
+    - rps18: the inner methionine of ..DYRN-MSLI gives way to the ATG before it. The repeats at
+      the head of the protein of the grasses are not in most reference proteins.
+    In a gene with introns only the first of these rules applies, to its first exon, and the one
+    for ndhB.
 
     Two ATGs that lie close together (rpoC2, accD) are left as they were found. Always taking the
     upstream one gained on the development genomes and lost on the 718 genomes of the 3.1.0
@@ -1024,7 +1064,8 @@ def settle_start(feat, genome_seq):
         return _settle_first_exon(feat, genome_seq)
     glen, gene = len(genome_seq), feat.gene_name
     span = _coords.region_length(feat.start, feat.end, glen)
-    pad = 3 * _START_REACH
+    reach = _RPS18_REACH if gene == "rps18" else _START_REACH
+    pad = 3 * reach
     if span < 60 or span % 3 or span + 2 * pad >= glen:
         return 0
     win = _coords.open_window(genome_seq, feat.start, feat.end, glen, buffer=pad)
@@ -1033,7 +1074,7 @@ def settle_start(feat, genome_seq):
     first = codon(0)
     down = min(_START_REACH, span // 9)         # never gives up more than a third
     lo = 0
-    while lo > -_START_REACH and codon(lo - 1) not in _STOPS:
+    while lo > -reach and codon(lo - 1) not in _STOPS:
         lo -= 1
     atg = [i for i in range(lo, down + 1) if codon(i) == "ATG"]
     shift = 0
@@ -1041,8 +1082,13 @@ def settle_start(feat, genome_seq):
         shift = min(i for i in atg if 0 < i <= 10)
     elif gene == "petN" and first == "ATG":
         shift = next((i for i in (0, 1, 2, 3) if _PETN.match(view, pad + 3 * i)), 0)
+    elif gene in _KNOWN_START and _known_start(gene, view, pad) is not None:
+        shift = _known_start(gene, view, pad)
     elif first not in ("GTG", "ACG") and first not in _valid_starts(gene):
-        shift = min(atg, key=lambda i: (abs(i), i)) if atg else 0
+        near = [i for i in atg if i >= -_START_REACH]
+        shift = min(near, key=lambda i: (abs(i), i)) if near else 0
+    if gene == "rps18" and _translate(view[pad + 3 * shift - 6:pad + 3 * shift + 9]) == "RNMSL":
+        shift = min([i for i in atg if i < shift], default=shift)
     if not shift or any(codon(i) in _STOPS for i in range(min(shift, 0), max(shift, 0))):
         return 0
     a, b, n = pad + 3 * shift, pad + span, len(view)
@@ -1050,7 +1096,9 @@ def settle_start(feat, genome_seq):
     if feat.exons:
         feat.exons = [(feat.start, feat.end)] if feat.start < feat.end \
             else [(0, feat.end), (feat.start, glen)]
-    feat.notes.append("start codon moved by %+d codon(s), %s to ATG" % (shift, first))
+    feat.notes.append("start codon moved by %+d codon(s), %s to %s" % (shift, first, codon(shift))
+                      + (", where translation starts in tobacco (VETLFNG)"
+                         if gene == "psbC" and codon(shift) == "GTG" else ""))
     return shift
 
 

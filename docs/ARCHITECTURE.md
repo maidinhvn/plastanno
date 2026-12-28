@@ -1,6 +1,6 @@
 # Plastanno architecture
 
-Current as of 3.2.1. Where this document and the code disagree, the code is
+Current as of 3.2.2. Where this document and the code disagree, the code is
 right — the previous version of this file described the pre-3.0.0 scoring and
 was three months stale.
 
@@ -20,7 +20,7 @@ that file are the authoritative numbering.
 | 6 | `annotate/special_cases` | CAU disambiguation, *rps12* trans-splicing, short first exons, internal-stop QC |
 | 6b | `annotate/refine_splice`, `identify/trna_hybrid`, `identify/intron_refine` | boundary refinement. `refine_all` runs, in order: exon-panel junctions of multi-exon CDS (a gene marked `keep_ends`, rpl2, keeps its ends); the terminal stop (trim a short read-through, complete a truncated 3' end; `[3' completed]`); the start codon (move a start that is not a start codon to the best-supported one nearby; `[start moved]`). `special_cases.settle_start` then corrects the start of complete CDS (a codon that starts nothing gives way to the nearest in-frame ATG, also in the first exon of a gene with introns; ycf1 GTG or ACG to an ATG within ten codons; petN to the ATG of MDIVSLAW). Then intron-free tRNA ends, from tRNAscan-SE run on windows of 100 bp each side of the known tRNAs (`run_trnascan_windows`), the G at position −1 of trnH (`include_his_g1`), and intron-bearing tRNA exons: a gene called as one piece gets its second exon back (`recover_exon_pair`), then the exons are placed by vote, with the junction set so that the anticodon stem folds (`_settle_junction`) |
 | 6c | `core/finalize`, `core/reconcile` | `finalize_qc` (which also marks an ACG start for the RNA-editing exception; a GTG start is not marked), `revoke_implausible_rescues`, CDS products from the catalog, then `submission_check`: a CDS that would fail NCBI validation, or that carries one of the three repair notes, is NEEDS_REVIEW (`[submission]`) |
-| 7 | `output/writers` | `.gb .gff3 .tbl .faa .ffn .frn .report .provenance.json .trna_alternatives.tsv` |
+| 7 | `output/writers` | `.gb .gff3 .tbl .fsa .faa .ffn .frn .report .provenance.json .trna_alternatives.tsv` |
 
 Step 6b runs **after** everything that decides which loci exist. That ordering is
 load-bearing, not stylistic: `_select` clusters same-name features that overlap
@@ -96,6 +96,16 @@ an open reading frame, a broken copy that is shorter than an intact copy of the 
 copy without a start codon outside the inverted repeat beside an intact one (the rpl23 of grasses
 between rbcL and psaI). An rRNA copy that is cut short beside a complete one is marked too.
 Every other broken CDS stays a CDS flagged NEEDS_REVIEW.
+
+**Three known starts (3.2.2).** `special_cases.settle_start`, the last step on CDS starts, puts ndhB on
+the ATG of MKAFHLLLF and psbC on the GTG of VETLFNG, where experiments found translation to begin;
+most GenBank records have an ATG 54 and 36 bases before them. In rps18 the ATG before the repeats of
+the grasses replaces the inner one (..DYRN-MSLI).
+
+**Files for GenBank (3.2.2).** The `.fsa` carries the sequence under the name used in the `.tbl`, because
+table2asn drops every feature when the names differ; `verify` compares the two. In the `.tbl` the gene name (and
+the `locus_tag`, only with `--locus-tag-prefix`) stands on the gene feature alone: table2asn passes it on by
+position, which keeps the two copies of the inverted repeat apart. Flags are in the `.report`, `.gb` and `.gff3`.
 
 **External programs (3.2.1).** All are run through `identify/external.run_tool`, which raises
 `ToolError` when the program is missing or returns an error. Only the panel of `refine_splice`

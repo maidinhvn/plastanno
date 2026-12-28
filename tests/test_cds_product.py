@@ -112,20 +112,24 @@ def parse_gff3(path):
 def parse_tbl(path):
     """A feature's 2nd and later intervals are bare 'start<TAB>end' lines; a first
     version of this parser read them as new features and dropped every
-    multi-exon CDS, which the single-exon fixture could not notice."""
-    out, cur = {}, None
+    multi-exon CDS, which the single-exon fixture could not notice. The gene name
+    stands on the gene feature before the CDS."""
+    out, cur, key, gene = {}, None, None, None
     def flush():
         if cur is not None and "gene" in cur:
             out[cur["gene"]] = cur.get("product")
     for line in open(path):
         line = line.rstrip("\n")
         if line.startswith("\t\t\t"):
+            k, _, v = line.strip("\t").partition("\t")
+            if key == "gene" and k == "gene":
+                gene = v
             if cur is not None:
-                k, _, v = line.strip("\t").partition("\t")
                 cur.setdefault(k, v)
         elif re.match(r"^[<>]?\d+\t[<>]?\d+\t\S", line):
             flush()
-            cur = {} if line.split("\t")[2] == "CDS" else None
+            key = line.split("\t")[2]
+            cur = {"gene": gene} if key == "CDS" else None
         elif not re.match(r"^[<>]?\d+\t[<>]?\d+$", line):
             flush()
             cur = None

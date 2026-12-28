@@ -86,6 +86,7 @@ def run(
     trna_mode   : str = "hybrid",
     exon_mode   : str = "aragorn",
     intron_mode : str = "glocal",
+    locus_tag_prefix: Optional[str] = None,
 ) -> dict:
     """
     Main annotation pipeline.
@@ -419,6 +420,7 @@ def run(
         prefix       = prefix,
         no_plot      = no_plot,
         organism     = organism,
+        locus_tag_prefix = locus_tag_prefix,
         elapsed      = time.time() - t_start,
     )
     for f in files:

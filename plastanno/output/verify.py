@@ -21,6 +21,7 @@ REQUIRED = [
     (".gb",                    "GenBank flatfile"),
     (".gff3",                  "GFF3"),
     (".tbl",                   "NCBI feature table"),
+    (".fsa",                   "sequence for table2asn"),
     (".faa",                   "protein FASTA"),
     (".ffn",                   "CDS nucleotide FASTA"),
     (".frn",                   "RNA nucleotide FASTA"),
@@ -116,6 +117,23 @@ def _check_fasta(path):
     return "%d record(s)" % n
 
 
+def _check_fsa(path):
+    """One sequence, under the name that stands in the .tbl: table2asn drops every feature otherwise."""
+    with open(path) as fh:
+        text = fh.read()
+    if not text.startswith(">") or text.count(">") != 1:
+        raise OutputError("%s: not one FASTA record" % path.name)
+    head, _, seq = text[1:].partition("\n")
+    with open(path.with_suffix(".tbl")) as fh:
+        name = fh.readline().split()[-1:]
+    if head.split()[:1] != name:
+        raise OutputError("%s: named %r, the .tbl %r" % (path.name, head.split()[:1], name))
+    n = len(seq.replace("\n", ""))
+    if not n:
+        raise OutputError("%s: no sequence" % path.name)
+    return "%d bp" % n
+
+
 def _check_tsv(path):
     """The ledger must match its declared schema exactly.
 
@@ -153,7 +171,7 @@ def _check_text(path):
 
 PARSERS = {
     ".gb": _check_genbank, ".gff3": _check_gff3, ".tbl": _check_tbl,
-    ".faa": _check_fasta, ".ffn": _check_fasta, ".frn": _check_fasta,
+    ".fsa": _check_fsa, ".faa": _check_fasta, ".ffn": _check_fasta, ".frn": _check_fasta,
     ".report": _check_text, ".trna_alternatives.tsv": _check_tsv,
 }
 

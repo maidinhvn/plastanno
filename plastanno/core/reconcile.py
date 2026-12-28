@@ -204,6 +204,10 @@ SPECIAL_START_CODONS = {
     "rpl2":  ["ACG"],
     "ycf1":  ["GTG", "ACG"],
 }
+# A start that only the last step places (special_cases._KNOWN_START): the GTG of psbC. The
+# search, the scores and the completion of open frames do not know it, because a GTG inside
+# another model of the gene must not make that model look complete.
+PLACED_START_CODONS = {"psbC": ["GTG"]}
 
 def _internal_stops(seq: str) -> int:
     """In-frame stop codons strictly inside a coding sequence (first and last

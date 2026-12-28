@@ -1,6 +1,6 @@
 """
 Output writers for Plastanno.
-Writes: .gb, .gff3, .faa, .ffn, .frn, .report, and (unless no_plot) a circular
+Writes: .gb, .gff3, .tbl, .fsa, .faa, .ffn, .frn, .report, and (unless no_plot) a circular
 plastome map (_map.png/.pdf/.svg).
 
 Improvements over v1:
@@ -415,7 +415,26 @@ def _trna_product(gene_name):
     return "tRNA-%s" % aa if aa else None
 
 
-def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
+def write_fsa(genome_seq, accession, out_path, organism=None):
+    """The sequence as table2asn wants it beside the .tbl: the same name in both files, and in the
+    header what the program cannot know by itself.
+
+    table2asn matches the two files by name. When the names differ it drops every feature and says
+    nothing, and the user's own FASTA file often carries another name than the output. The organism
+    is left out when the user gave none: a placeholder would name the wrong taxon.
+    """
+    organism = re.sub(r"[\[\]\s]+", " ", organism or "").strip()
+    mods = ["organism=" + organism] if organism and organism != PLACEHOLDER_ORGANISM else []
+    mods += ["location=chloroplast", "topology=circular", "completeness=complete", "gcode=11"]
+    with open(out_path, "w") as f:
+        f.write(">%s %s\n" % (_sanitize_id(accession), " ".join("[%s]" % m for m in mods)))
+        for i in range(0, len(genome_seq), 70):
+            f.write(genome_seq[i:i + 70] + "\n")
+    return out_path
+
+
+def write_tbl(annotations, accession, out_path, organism=None, genome_len=None,
+              locus_tag_prefix=None):
     """Write an NCBI 5-column feature table (.tbl).
 
     A GenBank flatfile is a *distribution* format: NCBI does not accept one as an
@@ -430,17 +449,15 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
     1-based and INCLUSIVE, and a minus-strand feature is written with start > end,
     so the intervals are emitted in transcript order. '<' / '>' mark an unresolved
     end, exactly as in the GenBank location.
+
+    Only what may stand in a public record is written. The gene name and the locus_tag stand on the
+    gene feature alone: table2asn gives them to the product feature at the same place, whereas a
+    gene name on the product too is looked up by name and finds the other copy of the inverted
+    repeat half the time (GeneXrefStrandProblem, CDSgeneRange). A locus_tag is written only with a
+    prefix, which NCBI gives out. What needs a look is in the .report, not here.
     """
     lines = [">Feature %s" % _sanitize_id(accession)]
-    _seen = {}
-
-    def _locus_tag(ann):
-        """A locus_tag unique within the record: PLAS_<gene>[_2] for a second copy."""
-        base = re.sub(r"[^A-Za-z0-9]", "", ann.gene_name) or "gene"
-        _seen[base] = _seen.get(base, 0) + 1
-        n = _seen[base]
-        return "PLAS_%s" % base if n == 1 else "PLAS_%s_%d" % (base, n)
-    for ann in sorted(annotations, key=lambda x: x.start):
+    for number, ann in enumerate(sorted(annotations, key=lambda x: x.start), 1):
         parts = _exon_parts(ann, genome_len)
         partial = (ann.gene_type == "CDS" and getattr(ann, "orf_incomplete", False))
 
@@ -478,12 +495,8 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
             # a gene whose intervals lie on different strands is only legal with
             # /trans_splicing (table2asn: MixedStrand otherwise)
             lines.append("\t\t\ttrans_splicing")
-        # A unique locus_tag is what ties a product feature to ITS gene. Without one
-        # the two IR copies of a gene share a name, and table2asn attached each CDS
-        # to whichever copy it saw first - on the wrong strand half the time
-        # (GeneXrefStrandProblem / CDSgeneRange).
-        tag = _locus_tag(ann)
-        lines.append("\t\t\tlocus_tag\t%s" % tag)
+        if locus_tag_prefix:
+            lines.append("\t\t\tlocus_tag\t%s_%04d" % (locus_tag_prefix, number))
         if ann.is_pseudogene:
             lines.append("\t\t\tpseudo")
             continue                       # a pseudogene gets no product feature
@@ -494,8 +507,6 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
         if ann.gene_type == "tRNA":
             product = _trna_product(ann.gene_name) or product
         lines.append("\t\t\tproduct\t%s" % product)
-        lines.append("\t\t\tgene\t%s" % ann.gene_name)
-        lines.append("\t\t\tlocus_tag\t%s" % tag)
         if getattr(ann, "rna_edited_start", False):
             # /exception alone is not enough: with no /translation in a .tbl,
             # table2asn translates the CDS itself and an ACG start yields a protein
@@ -519,8 +530,6 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None):
                 lines.append("\t\t\tcodon_start\t1")
         if trans:
             lines.append("\t\t\ttrans_splicing")
-        if ann.flag == "NEEDS_REVIEW":
-            lines.append("\t\t\tnote\tlow-confidence prediction; requires review")
 
     with open(out_path, "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -678,7 +687,7 @@ def write_report(annotations, accession, genome_len,
 def write_all(annotations, genome_seq, accession,
                genome_len, ir_boundaries, relatives,
                out_dir, prefix, no_plot=False, elapsed=0, organism=None,
-               run_warnings=None):
+               run_warnings=None, locus_tag_prefix=None):
     """Write all output files."""
     out_dir = Path(out_dir)
     files   = []
@@ -698,8 +707,8 @@ def write_all(annotations, genome_seq, accession,
     seq_id = _sanitize_id(prefix)
     if seq_id != str(accession).strip():
         print(f"      NOTE: this sequence is called '{seq_id}' in the output and '{accession}' in the "
-              f"FASTA file.\n            table2asn matches the .tbl to the FASTA by name: give both "
-              f"the same one (--prefix).")
+              f"FASTA file.\n            For a GenBank submission give table2asn {seq_id}.fsa, "
+              f"not that file:\n            it matches the sequence to the .tbl by name.")
 
     # Annotation content is finalised before this point (core.finalize.finalize_qc,
     # called by the pipeline). The writers only serialise; they must not change a
@@ -744,8 +753,11 @@ def write_all(annotations, genome_seq, accession,
     # NCBI feature table — the format table2asn needs for a submission
     tbl_path = out_dir / f"{seq_id}.tbl"
     write_tbl(annotations, seq_id, tbl_path, organism=organism,
-              genome_len=genome_len)
+              genome_len=genome_len, locus_tag_prefix=locus_tag_prefix)
     files.append(tbl_path)
+    fsa_path = out_dir / f"{seq_id}.fsa"
+    write_fsa(genome_seq, seq_id, fsa_path, organism=organism)
+    files.append(fsa_path)
 
     # FASTA files
     faa, ffn, frn = write_fasta_files(

@@ -288,8 +288,29 @@ also carries `/mol_type="genomic DNA"` and `/organelle="plastid:chloroplast"`.
 
 Use `--prefix` to give each sample a short, unique id: it becomes the GenBank
 `LOCUS` name (which the format limits to 16 characters) and the output filenames.
-It is also the sequence name in the `.tbl`. `table2asn` matches that name with the header of the
-FASTA file: when the two differ, the run says so, and the header must be changed before submission.
+It is also the sequence name in the `.tbl` and the `.fsa`.
+
+### Submitting to GenBank
+
+1. Run with `--organism`, and read the "Submission check" and "Genes needing review" sections of the
+   `.report`. Correct or mark those genes in the `.tbl`.
+2. Make a submission template (`.sbt`) with your names and addresses on the
+   [NCBI page](https://submit.ncbi.nlm.nih.gov/genbank/template/submission/).
+3. Build and check the submission file (`.sqn`); `table2asn` finds the `.tbl` beside the `.fsa`:
+
+```bash
+table2asn -t template.sbt -i out/CA1.fsa -V vb -Z
+```
+
+4. Read the `.val` file (NCBI's messages) and the `.gbf` file (the record as it will look).
+
+- Use the `.fsa`, not your own FASTA file. `table2asn` matches the sequence to the `.tbl` by name; when
+  the names differ, it leaves out every gene and says nothing.
+- The header of the `.fsa` says that the sequence is complete and circular. Change it if yours is not.
+- The `.tbl` has no `locus_tag`. If NCBI gave you a prefix for this genome, add `--locus-tag-prefix ABC`:
+  the genes are then numbered `ABC_0001`, `ABC_0002`, and so on.
+- NCBI checks reading frames, not gene ends. A record without messages can still hold a wrong intron
+  or start codon.
 
 ### Worked example
 
@@ -300,7 +321,7 @@ the tool immediately (you still need the external tools and the full `database/`
 - `example/NC_008325.1.fasta` — *Daucus carota* (carrot, Apiaceae)
 
 ```bash
-# Annotate one of the examples (writes 9 files + a circular map)
+# Annotate one of the examples (writes 10 files + a circular map)
 python3 plastanno.py run example/NC_053537.1.fasta --output out_example/NC_053537.1
 
 # ...or run the bundled script, which does a single run and a batch run
@@ -317,7 +338,8 @@ summary, and `..._map.png` for the circular map.
 |------|----------|
 | `<acc>.gb` | GenBank with provenance in each `/note` |
 | `<acc>.gff3` | GFF3 with confidence flags; one CDS line per exon, with phase |
-| `<acc>.tbl` | NCBI 5-column feature table — the file `table2asn` needs to build a submission (`.sqn`); supply your own `.sbt` template |
+| `<acc>.tbl` | NCBI 5-column feature table — the file `table2asn` needs to build a submission (`.sqn`); see [Submitting to GenBank](#submitting-to-genbank) |
+| `<acc>.fsa` | the sequence for `table2asn`, under the same name as in the `.tbl`, with taxon, chloroplast, topology and genetic code in the header |
 | `<acc>.faa` / `.ffn` / `.frn` | protein / CDS-nucleotide / RNA FASTA |
 | `<acc>.report` | QC summary: IR boundaries, confidence distribution, a categorised functional gene table, and features flagged for review |
 | `<acc>.provenance.json` | the command, input checksum, options and database used for the run |
@@ -348,6 +370,20 @@ markers:
   into AUG: `/exception="RNA editing"` in the `.gb`, `transl_except` in the `.tbl`. A GTG
   start is valid as it stands and gets neither. 3.1.0 wrote them on GTG starts too; for
   files made with it, see the [3.1.1 changelog entry](CHANGELOG.md).
+
+### ndhB and psbC start later than in most GenBank records
+
+From 3.2.2, two genes begin where experiments found translation to begin, not where most
+records put the start:
+
+| Gene | Start | Evidence |
+|---|---|---|
+| ndhB | the second ATG (MKAFHLLLF), 54 bases after the first | ribosome profiling of maize and *Arabidopsis* (reads of public data sets): no ribosome between the two ATGs |
+| psbC | GTG (VETLFNG), 36 bases after the ATG | translation in tobacco chloroplast extract ([Kuroda et al. 2007](https://doi.org/10.1093/pcp/pcm097)) |
+
+The reading frame and the rest of the protein are the same. A comparison with GenBank records
+will show these two genes as different at the 5' end. The `/note` of each says how far the start
+was moved.
 
 ## Databases
 

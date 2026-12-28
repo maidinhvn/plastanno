@@ -137,7 +137,7 @@ def note(prefix, accession):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         W.write_all(feats, "ACGT" * 100, accession, 400, {"LSC": (0, 400)}, [], tmp, prefix, no_plot=True)
-    return "table2asn matches" in out.getvalue()
+    return "give table2asn s1.fsa" in out.getvalue()
 
 
 check("the output has the name of the FASTA file: nothing to say", note("s1", "s1"), False)

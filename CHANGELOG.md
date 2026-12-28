@@ -8,6 +8,35 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.2.2] — unreleased
+
+Three start codons are corrected, and the files for a GenBank submission can be used as they are.
+No other gene changes, and the reference database is that of 3.2.1 (no `fetch-db` needed after upgrading).
+
+### Fixed
+
+- **ndhB began 54 bases too early** in nearly every genome, as in most GenBank records. It now begins at the second
+  ATG (MKAFHLLLF). In ribosome profiling reads of maize and Arabidopsis no ribosome lies between the
+  two ATGs, and thousands lie behind the second.
+- **psbC began 36 bases too early,** at an ATG. It now begins at the GTG where translation starts in tobacco
+  chloroplast extract (Kuroda et al. 2007, doi 10.1093/pcp/pcm097).
+- **rps18 of many grasses lacked its first 64 to 66 amino acids,** the repeats at the head of the protein.
+  In maize ribosomes cover this part of the gene.
+- **`table2asn` could leave out every gene without a message.** It matches the sequence to the `.tbl` by name, and the
+  user's FASTA file often has another name than the output. The run now also writes `<name>.fsa`, the
+  sequence under the name used in the `.tbl`, with the taxon, topology and genetic code in its header.
+- **The `.tbl` held text that does not belong in a public record:** the note "low-confidence prediction; requires
+  review", and `locus_tag` values with the invented prefix PLAS. Both are gone. Genes to review are listed in the
+  `.report`, as before. In a `.tbl` made with an earlier version, delete the note and put your own prefix in place of PLAS.
+
+**Agreement with GenBank is lower** for ndhB and psbC than with 3.2.1, because most records have the earlier start.
+
+### Added
+
+- `plastanno run --locus-tag-prefix ABC` numbers the genes in the `.tbl` ABC_0001, ABC_0002, and so on, for
+  users to whom NCBI gave a prefix.
+- README: how to go from the output to a GenBank submission.
+
 ## [3.2.1] — 2026-12-27
 
 A correction release. The whole program was reviewed on 838 development genomes: every output was
