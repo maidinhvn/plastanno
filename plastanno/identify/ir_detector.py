@@ -50,12 +50,16 @@ _BLAST_TIMEOUT = 300
 _WORD_SIZES = (11, 28)
 
 
-def _self_blastn(genome_seq: str, min_ir_len: int):
-    """Return minus-strand HSPs as (qs, qe, ss, se, length, pident)."""
+def _self_blastn(genome_seq: str, min_ir_len: int, other: Optional[str] = None):
+    """Return minus-strand HSPs as (qs, qe, ss, se, length, pident); against `other`, if given."""
     tmp = tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False)
+    sub = tmp if other is None else tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False)
     try:
         tmp.write(">g\n%s\n" % genome_seq)
         tmp.close()
+        if other is not None:
+            sub.write(">o\n%s\n" % other)
+            sub.close()
         proc = None
         # Word size 11 first, as always. On large AT-rich plastomes (Cypripedium,
         # >200 kb) it yields ~10^5 HSPs and takes about as long as the limit; word
@@ -64,7 +68,7 @@ def _self_blastn(genome_seq: str, min_ir_len: int):
         for word in _WORD_SIZES:
             try:
                 proc = run_tool(
-                    ["blastn", "-query", tmp.name, "-subject", tmp.name,
+                    ["blastn", "-query", tmp.name, "-subject", sub.name,
                      "-dust", "no", "-evalue", "1e-20", "-word_size", str(word),
                      "-outfmt", "6 qstart qend sstart send length pident sstrand"],
                     timeout=_BLAST_TIMEOUT,
@@ -79,10 +83,11 @@ def _self_blastn(genome_seq: str, min_ir_len: int):
             raise IRSearchTimeout(
                 "the IR self-BLASTN did not finish within %d s" % _BLAST_TIMEOUT)
     finally:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
+        for path in {tmp.name, sub.name}:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     hsps = []
     for line in proc.stdout.splitlines():
@@ -160,6 +165,58 @@ def _join_across_origin(hsps, n):
     return out
 
 
+def _split_palindrome(seq, whole, min_ir_len):
+    """One stretch that is its own reverse complement: two copies with next to nothing between.
+
+    When the small single-copy region has shrunk to a few bases, BLASTN runs through it and
+    reports the two copies as one alignment of the stretch with itself. Taken as it is, IRb
+    and IRa were the same 86 kb in *Rhododendron calendulaceum*, and LSC and SSC the same
+    rest. The two halves are aligned with each other instead: what lies between the copies
+    then belongs to neither. Returns None when the halves give no repeat of the usual length.
+    """
+    n = len(seq)
+    size = (whole[1] - whole[0]) % n or n
+    half, turned = size // 2, seq[whole[0]:] + seq[:whole[0]]
+    hits = [h for h in _self_blastn(turned[:half], min_ir_len, turned[half:size])]
+    if not hits:
+        return None
+    qs, qe, ss, se, length, _ = max(hits, key=lambda h: (h[4], h[5]))
+    if length < min_ir_len:
+        return None
+    a, b, c, d = qs - 1, qe, half + min(ss, se) - 1, half + max(ss, se)
+    if b == c:                           # nothing between them: leave the SSC two bases
+        b, c = b - 1, c + 1
+    turn = lambda s, e: ((whole[0] + s) % n, (whole[0] + e - 1) % n + 1)
+    return turn(a, b), turn(c, d)
+
+
+def _extend(seq, first, second):
+    """Follow both copies base by base over position 1, where BLASTN stops.
+
+    BLASTN reads the sequence as a line. When a file begins or ends a few bases inside a
+    repeat, both copies are cut there, by as many bases as lie beyond the file's end. The
+    two outer ends face each other, and so do the two inner ones; each pair moves outwards as
+    long as the bases are complementary. `first` and `second` are 0-based half-open and may
+    wrap (start > end), and so may the result. An end is never moved past the other copy.
+    """
+    n = len(seq)
+    size = lambda iv: (iv[1] - iv[0]) % n or n
+    pair = {"A": "T", "T": "A", "G": "C", "C": "G"}
+    a, b = first[0], first[0] + size(first)
+    c, d = second[0], second[0] + size(second)
+    left = (a - d) % n                       # single copy outside the two
+    right = (c - b) % n                      # and between them; neither is ever used up
+    for _ in range((left - 1) // 2):
+        if pair.get(seq[(a - 1) % n]) != seq[d % n]:
+            break
+        a, d = a - 1, d + 1
+    for _ in range((right - 1) // 2):
+        if pair.get(seq[b % n]) != seq[(c - 1) % n]:
+            break
+        b, c = b + 1, c - 1
+    return (a % n, (b - 1) % n + 1), (c % n, (d - 1) % n + 1)
+
+
 def detect_ir_boundaries(
     genome_seq: str,
     min_ir_len: int = 10000,
@@ -189,6 +246,9 @@ def detect_ir_boundaries(
     # HSP has qe > n; taking it mod n gives the wrapped (start > end) form.
     iv1 = ((qs - 1) % n, ((qe - 1) % n) + 1)
     iv2 = ((min(ss, se) - 1) % n, ((max(ss, se) - 1) % n) + 1)
+    if iv1 == iv2:
+        iv1, iv2 = _split_palindrome(genome_seq.upper(), iv1, min_ir_len) or (iv1, iv2)
+    iv1, iv2 = _extend(genome_seq.upper(), iv1, iv2)
 
     def _len(iv):
         return (iv[1] - iv[0]) if iv[1] > iv[0] else (n - iv[0] + iv[1])
@@ -213,6 +273,11 @@ def detect_ir_boundaries(
     for key in ("SSC", "LSC"):
         if _len(best[key]) == 0:
             best[key] = (best[key][0], best[key][0])
+
+    # A region that ends where the sequence ends is written (s, n), not (s, 0).
+    for key in ("SSC", "LSC"):
+        if best[key][1] == 0 and best[key][0] > 0:
+            best[key] = (best[key][0], n)
 
     # An LSC that happens to begin at 0 is written [0, IRb_start) rather than
     # (n, IRb_start), so downstream code sees the familiar non-wrapping form.

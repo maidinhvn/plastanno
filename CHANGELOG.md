@@ -8,6 +8,72 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
+## [3.3.0] — unreleased
+
+Gene ends are compared with those of related plastomes, at the end of the run. This changes the flags of all genes, the
+annotation of ferns and hornworts greatly, and that of other plants a little. Includes everything under 3.2.2, which was
+not released by itself. The reference database is that of 3.2.1 (no `fetch-db` needed); the new table of gene ends
+(2.7 MB) is in the package.
+
+This step alone, against GenBank records (a gene counts when all its exon ends and its strand are the same), without it
+and with it:
+
+| Plastomes | CDS | rRNA |
+|---|---|---|
+| 718 flowering plants | 87.7 to 87.8 % | 86.0 to 86.1 % |
+| 100 ferns | 58.7 to 78.9 % | 85.1 to 87.8 % |
+| 74 gymnosperms | 79.9 to 80.9 % | 39.1 to 54.1 % |
+| 53 bryophytes | 80.1 to 82.8 % | 62.3 to 63.3 % |
+
+tRNA is unchanged. In the three groups after the first, the species itself was left out of the table. Of the CDS flagged HIGH in
+the 718, 96.9 % are as in GenBank (88.3 % before), of those flagged MEDIUM 73.5 %, of those flagged NEEDS_REVIEW 44.6 %. HIGH now holds
+20 % of the CDS that differ, and held 72 %. The ends and the flags follow published records, so these figures measure
+agreement with them, not correctness. The run takes 3 to 4 % longer (12 genomes).
+
+### Changed
+
+- **The flags now say how many related plastomes have the same gene ends.** Before, they followed a score that was set
+  before the ends were refined and that said nothing about them: a HIGH gene was as in GenBank no more often than a
+  MEDIUM one. The confidence in the output is now the smallest share of related plastomes at an end of the gene, and the note
+  `[support]` says which end and where the others have it.
+- **A CDS that the run repaired** (3' end completed, start moved) is no longer NEEDS_REVIEW for that alone. It is flagged
+  by its ends, like any other.
+- **The section "Top relatives" of the `.report` is now "Nearest published plastomes",** with names and families. It is
+  taken from the bases around all gene ends. Before, it was the longest BLAST match, without a name.
+- The map shows the inverted repeat that the run found, instead of searching it again.
+
+### Added
+
+- **Stop codons that RNA editing removes** are read through in ferns and hornworts, where about one in five published
+  CDS has one. Earlier versions cut or shifted these genes. They are written with
+  `/exception="RNA editing"`, and in the `.tbl` with a `transl_except` for each codon.
+- **An end is moved, a CDS with a wrong number of exons placed again, and a missing CDS added** where nearly all related
+  plastomes agree and the gene remains sound (notes `[relatives]`, and a list in the `.report`). psaM and ycf12, which
+  the reference database lacks, are found this way. ndhB, psbC and ndhD keep the starts known from experiments, introns keep
+  the GTGYG motif, and tRNA genes are not touched. **Not in lycophytes:** the table has only ten of them, and with it two
+  rRNA genes of *Selaginella* got worse, so their gene ends stay as the engines and rules set them.
+
+- **The README describes the present way to GenBank.** A chloroplast genome without its nuclear genome goes through NCBI's web
+  portal, which takes the `.fsa` and the `.tbl` as they are. The files of several genomes can be joined for one submission.
+
+### Fixed
+
+- **The inverted repeat was cut short when the file begins or ends inside it.** It is now followed over position 1. In the
+  same step, a repeat of which BLAST reports both copies as one stretch is divided (3 of 1,739 plastomes).
+- **Some genes were missing because they lie outside their usual region:** rpl2 in 41 of 1,705 development genomes, ndhB in
+  17, among them *Rhododendron*. A gene that is not found in its usual region is now looked for in the whole genome.
+- **An rRNA could be written on the wrong strand** when the best reference sequence was annotated on the wrong strand
+  (1 of 1,705 development genomes). The strand most references have is taken.
+- **Without `--organism`** the map wrote the accession partly in italics, as if it were a name.
+- **In the middle of the map** stand the species and the length only. The name of the sample, often the species once more, is that
+  of the file; it stands there when no `--organism` is given. "var." and "subsp." are upright.
+- **Two genomes could get the same name.** `Solanum tuberosum.fasta` and `Solanum melongena.fasta` were both called
+  `Solanum`, and in one output folder the second overwrote the first. `batch` gave one name to all files with the same FASTA
+  header. Spaces and accents are now replaced, and `batch` takes the file names when two headers are the same.
+- **The `LOCUS` line of the `.gb`** has room for 16 characters. A longer name was cut and closed with four characters computed
+  from it (`Solanum_tub_070d`). A name that begins with the species is now abbreviated (`S_tuberosum`).
+- **A name of 50 characters or more** is shortened. `table2asn` writes no record for it.
+
 ## [3.2.2] — unreleased
 
 Three start codons and the start of some 23S rRNA are corrected, rps12 is no longer lost, and the files for a

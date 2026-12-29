@@ -1,6 +1,6 @@
 # Plastanno architecture
 
-Current as of 3.2.2. Where this document and the code disagree, the code is
+Current as of 3.3.0. Where this document and the code disagree, the code is
 right — the previous version of this file described the pre-3.0.0 scoring and
 was three months stale.
 
@@ -12,18 +12,19 @@ that file are the authoritative numbering.
 | Step | Module | What it does |
 |---|---|---|
 | 1 | `pipeline` | read a single plastome record from FASTA |
-| 2 | `identify/ir_detector` | self-BLASTN (word size 11; retried once at 28 when it exceeds 300 s); longest minus-strand HSP ≥ 10 kb → `{LSC, IRb, SSC, IRa}`. Returns `None` for IR-lacking plastomes, and the whole genome is then one `LSC` region; the same when both searches exceed the limit, with a warning in the `.report` |
-| 3 | `identify/closest_rel` | BLAST against `blast_db/genus_reps` (2,899 genomes); the ten best go into the report and set the order in which Engine A tries the reference proteins, see below |
-| 4A | `identify/engine_a` | Exonerate `protein2genome` per gene against `protein_db/`, both IR copies for IR genes; a gene whose catalog region gives no hit reaching 0.6× its expected length is also searched in IRb and IRa, and those hits carry an `[IR search]` note; rRNA via BLAST, the ends of rrn16 and rrn4.5 then set on their conserved first and last bases (`anchor_rrna_ends`) → `s_ref`. Genes are searched side by side, one thread each |
+| 2 | `identify/ir_detector` | self-BLASTN (word size 11; retried once at 28 when it exceeds 300 s); longest minus-strand HSP ≥ 10 kb, followed base by base over position 1 when the file begins or ends in the repeat → `{LSC, IRb, SSC, IRa}`. Returns `None` for IR-lacking plastomes, and the whole genome is then one `LSC` region; the same when both searches exceed the limit, with a warning in the `.report` |
+| 3 | `identify/closest_rel` | BLAST against `blast_db/genus_reps` (2,899 genomes); the ten best set the order in which Engine A tries the reference proteins, see below |
+| 4A | `identify/engine_a` | Exonerate `protein2genome` per gene against `protein_db/`, both IR copies for IR genes; a gene whose catalog region gives no hit reaching 0.6× its expected length is also searched in IRb and IRa, then in the rest of the genome, and those hits carry an `[IR search]` note; rRNA via BLAST, the ends of rrn16 and rrn4.5 then set on their conserved first and last bases (`anchor_rrna_ends`) → `s_ref`. Genes are searched side by side, one thread each |
 | 4B | `identify/engine_b` | 6-frame translation → `hmmsearch` (CDS); ARAGORN + tRNAscan-SE + BLAST (tRNA); BLAST (rRNA) → `s_model` |
 | 5 | `core/reconcile` | candidate selection — see below |
 | 6 | `annotate/special_cases` | CAU disambiguation, *rps12* trans-splicing, short first exons, internal-stop QC |
 | 6b | `annotate/refine_splice`, `identify/trna_hybrid`, `identify/intron_refine` | boundary refinement. `refine_all` runs, in order: exon-panel junctions of multi-exon CDS (a gene marked `keep_ends`, rpl2, keeps its ends); the terminal stop (trim a short read-through, complete a truncated 3' end; `[3' completed]`); the start codon (move a start that is not a start codon to the best-supported one nearby; `[start moved]`). `special_cases.settle_start` then corrects the start of complete CDS (a codon that starts nothing gives way to the nearest in-frame ATG, also in the first exon of a gene with introns; ycf1 GTG or ACG to an ATG within ten codons; petN to the ATG of MDIVSLAW). Then intron-free tRNA ends, from tRNAscan-SE run on windows of 100 bp each side of the known tRNAs (`run_trnascan_windows`), the G at position −1 of trnH (`include_his_g1`), and intron-bearing tRNA exons: a gene called as one piece gets its second exon back (`recover_exon_pair`), then the exons are placed by vote, with the junction set so that the anticodon stem folds (`_settle_junction`) |
-| 6c | `core/finalize`, `core/reconcile` | `finalize_qc` (which also marks an ACG start for the RNA-editing exception; a GTG start is not marked), `revoke_implausible_rescues`, CDS products from the catalog, then `submission_check`: a CDS that would fail NCBI validation, or that carries one of the three repair notes, is NEEDS_REVIEW (`[submission]`) |
+| 6b-iv | `annotate/settle_ends`, `annotate/relatives` | gene ends against related plastomes: moves ends of CDS and rRNA, builds a CDS again, adds a missing CDS (`[relatives]`), see below |
+| 6c | `core/finalize`, `core/reconcile`, `core/flags` | `finalize_qc` (which also marks an ACG start for the RNA-editing exception; a GTG start is not marked), `revoke_implausible_rescues`, CDS products from the catalog, then `submission_check`: a CDS that would fail NCBI validation, is NEEDS_REVIEW (`[submission]`); last, `flags.set_flags` sets the flag and the confidence of every gene |
 | 7 | `output/writers` | `.gb .gff3 .tbl .fsa .faa .ffn .frn .report .provenance.json .trna_alternatives.tsv` |
 
-Step 6b runs **after** everything that decides which loci exist. That ordering is
-load-bearing, not stylistic: `_select` clusters same-name features that overlap
+Steps 6b to 6b-iii run **after** everything that decides which loci exist. (Only 6b-iv, after them, may add a
+CDS.) That ordering is load-bearing, not stylistic: `_select` clusters same-name features that overlap
 at all, so moving a boundary earlier in the pipeline turns a boundary change into
 an inventory change — two IR duplicates nudged apart stopped overlapping and both
 survived.
@@ -54,10 +55,10 @@ Engine A found, `{model, orf}` otherwise, as a weighted mean over the signals
 actually available, renormalised to 1. There is no overlap term — in pooled mode
 `s_overlap` is zero by construction.
 
-    flag:  ≥ 0.8 HIGH   ·   ≥ 0.5 MEDIUM   ·   otherwise NEEDS_REVIEW
-
 This is a **candidate-selection score**: it ranks candidates for one locus and
-nothing more. It is deliberately not called a confidence. An earlier version of
+nothing more. Up to 3.2.2 it also gave the flag (≥ 0.8 HIGH, ≥ 0.5 MEDIUM), which was no use to
+anyone: on development genomes a HIGH CDS had its ends as in GenBank in 84 % and a MEDIUM one in 90 %.
+The flag that is written now comes from the related plastomes, below. An earlier version of
 this document gave a fixed-weight formula
 `C = 0.4·S_overlap + 0.2·S_ref + 0.2·S_model + 0.2·S_orf`; that formula is gone,
 and it capped any single-engine feature at 0.4 and forced NEEDS_REVIEW.
@@ -108,6 +109,28 @@ reference proteins with the six frames, without gaps. If both lie in one open fr
 (green algae); otherwise the same reconstruction as before starts from these places, once for each copy. If this fails
 as well, the pieces are left out and the `.report` names them.
 
+**Related plastomes (3.3.0).** `data/gene_ends.npz` holds, for 4,400 published plastomes (development set,
+up to three species of a genus), the 36 bases around every end of every gene: 18 in the exon, 18 outside.
+`relatives.nearest` ranks the plastomes by these bases over all genes of the sample; `relatives.support` lays the
+windows of the 20 nearest that have a gene (at most two of a genus) along each of its ends and counts where they
+fit. `settle_ends.run` then does three things: `settle` moves an end, `rebuild` places a CDS with another
+number of exons again, `missing` looks for a CDS that most relatives have. All need at least 5 relatives and 80 % of
+them (90 % for rRNA). What a move may not do is in the docstring of the module: leave a closed frame, take
+GTG for ATG, move an intron off GTGYG, touch a tRNA or the known starts of ndhB, psbC and ndhD. The reasons are
+measured: ends of tRNA introns in published ferns are one base off the fold, and sequenced RNA supports
+the motif against the published CDS introns. In lycophytes (`too_few`: the nearest plastome is of Lycopodiales, Selaginellales or
+Isoetales) none of the three is done. The table has ten of them, most of the 20 nearest are other plants, and rRNA ends got worse.
+
+**Edited stop codons (3.3.0).** One in five published fern CDS has a stop codon inside, removed by U-to-C editing.
+Earlier versions cut or shifted such genes. `relatives.edits_stops` is true when most of the 20 nearest plastomes
+have at least three such CDS. There, 70 % of the relatives are enough, the ends are looked for within 1,500 bases, and a
+CDS may hold stop codons (up to 4 % of its codons). `finalize.edited_codons` lists them. The `.gb` gets
+`/exception="RNA editing"` and the edited protein, the `.tbl` one `transl_except` per codon.
+
+**Flags (3.3.0).** `core/flags.py`, after everything else. HIGH, MEDIUM and NEEDS_REVIEW are the share of related
+plastomes with the same ends (90 %, 50 %), at the end where it is smallest. A CDS that NCBI's validator would reject is
+NEEDS_REVIEW whatever the relatives say.
+
 **Files for GenBank (3.2.2).** The `.fsa` carries the sequence under the name used in the `.tbl`, because
 table2asn drops every feature when the names differ; `verify` compares the two. In the `.tbl` the gene name (and
 the `locus_tag`, only with `--locus-tag-prefix`) stands on the gene feature alone: table2asn passes it on by
@@ -136,7 +159,7 @@ Counts are from the published 3.0.0 bundle.
     ├── exon_db/            exon sequences for intron-bearing tRNA
     ├── rrna_db/            full-length rRNA
     ├── boundary_db/        exon panel and length templates
-    ├── exon_templates.json
+    ├── exon_templates.json (package: plastanno/data/, with gene_ends.npz)
     └── gene_catalog.json   per-gene region, n_exons, expected_len
 
 `all_profiles.hmm` holds **168 records for those 88 genes**: 80 of them appear

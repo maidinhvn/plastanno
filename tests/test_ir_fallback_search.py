@@ -122,20 +122,41 @@ check("an IR gene is searched in both IR copies as before, without the note",
       (len(feats), asked(), [note(f) for f in feats]), (2, [IRS["IRb"], IRS["IRa"]], [[], []]))
 COPIES["psbA"] = []
 feats = run("psbA")
-check("a gene found nowhere: the IRs are searched, nothing is returned",
-      (feats, asked()), ([], sorted({IRS["LSC"], IRS["IRb"], IRS["IRa"]})))
+check("a gene found nowhere: every region is searched, nothing is returned",
+      (feats, asked()), ([], sorted(IRS.values())))
 feats = run("ndhA", irb={"LSC": (0, L)})
 check("an IR-lacking genome searches the whole sequence, as before, with no note",
       (len(feats), asked(), [note(f) for f in feats]), (2, [(0, L)], [[], []]))
 feats = run("ndhA", irb={"LSC": (0, 70000), "IRb": (70000, 133000), "SSC": (133000, 136000)})
 check("only one IR copy detected: no IR search", (feats, asked()), ([], [IRS["SSC"]]))
 
+print("--- a gene of the repeat that lies in a single copy (ndhB of Rhododendron) ---")
+CAT["ndhB"] = {"region": "IRb", "expected_len": 1518}
+with open(os.path.join(DB, "ndhB.fasta"), "w") as fh:
+    fh.write(">X_ndhB\nMSTARTPROTEIN\n")
+COPIES["ndhB"] = [(40000, 41500, -1)]
+feats = run("ndhB")
+check("it is found in the LSC", spans(feats), [(40000, 41500, -1)])
+check("... after both IR copies", [a[1:] for a in ASKED][:2], [IRS["IRb"], IRS["IRa"]])
+check("... with a note", [note(f) for f in feats],
+      [[IR_SEARCH + "found by searching the whole genome, because its usual region (IRb) gave no complete hit"]])
+COPIES["ndhB"] = [(40000, 40700, -1)]
+check("a piece of it elsewhere is not taken", (run("ndhB"), asked()), ([], sorted(IRS.values())))
+COPIES["ndhB"] = [(80000, 81500, -1), (190000, 191500, 1), (40000, 41500, 1)]
+check("found in the repeat: nothing else is searched", (len(run("ndhB")), asked()), (2, [IRS["IRb"], IRS["IRa"]]))
+COPIES["psbA"] = [(134000, 135000, 1)]
+feats = run("psbA")
+check("a gene of the LSC that lies in the SSC", (spans(feats), len(note(feats[0]))), ([(134000, 135000, 1)], 1))
+COPIES["orfX"] = []
+check("no expected length: the whole genome is not searched", (run("orfX"), asked()),
+      ([], sorted({IRS["SSC"], IRS["IRb"], IRS["IRa"]})))
+
 print("--- the review policy ---")
 cds = run("ndhA")
 anns = cds
 bad = submission_check(anns, SEQ)
 check("both are valid ORFs: nothing NCBI would reject", [p for _, p in bad],
-      [["found by searching the inverted repeats"]] * 2)
+      [["found outside its usual region"]] * 2)
 check("submission_check keeps both IR-found CDS NEEDS_REVIEW", [a.flag for a in cds], ["NEEDS_REVIEW"] * 2)
 sub = [str(n) for n in cds[0].notes if str(n).startswith(SUBMIT)]
 check("... with a note saying where it was found",
@@ -145,7 +166,7 @@ with tempfile.TemporaryDirectory() as d:
     rep = os.path.join(d, "r.report")
     write_report(anns, "TEST", L, {}, [], 1.0, rep)
     txt = open(rep).read()
-check("the report lists them apart", "pass, but were found by searching the inverted repeats" in txt, True)
+check("the report lists them apart", "pass, but were found outside their usual region" in txt, True)
 
 print("\n%d checks, %d failed" % (RUN[0], len(FAIL)))
 sys.exit(1 if FAIL else 0)

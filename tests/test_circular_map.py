@@ -77,6 +77,16 @@ for cut, where in ((0, "at the start of the LSC"), (29000, "inside the SSC"), (9
     check("position 1 %s: the four regions are right" % where, off <= 6)
     check("  ... and add up to the genome", sum(n for _, n in got.values()), L)
 
+whole = {"LSC": (0, 20000), "IRb": (20000, 26000), "SSC": (26000, 34000), "IRa": (34000, 40000)}
+turned = {"LSC": (100, 20100), "IRb": (20100, 26100), "SSC": (26100, 34100), "IRa": (34100, 100)}       # IRa over position 1
+sizes = lambda f: {k: (s, n) for k, s, n in M.regions(M.ir_from_regions(f, 40000), 40000)}               # noqa: E731
+check("the regions of the run are drawn as they are",
+      sizes(whole), {"LSC": (0, 20000), "IRb": (20000, 6000), "SSC": (26000, 8000), "IRa": (34000, 6000)})
+check("  ... also with a repeat over position 1",
+      sizes(turned), {"LSC": (100, 20000), "IRb": (20100, 6000), "SSC": (26100, 8000), "IRa": (34100, 6000)})
+check("  ... with their sizes", M.ir_from_regions(turned, 40000)[4:], (20000, 6000, 8000))
+check("one region is no repeat", M.ir_from_regions({"LSC": (0, 40000)}, 40000), None)
+
 given = {k: n for k, _, n in M.regions((20001, 26000, 34001, 40000), 40000)}
 check("--ir with four numbers gives every region its size", given, {"LSC": 20000, "IRb": 6000, "SSC": 8000, "IRa": 6000})
 check("no inverted repeat, no regions", M.regions(None, 40000), [])
@@ -157,6 +167,11 @@ for name, m in VISION.items():
     check("colours are told apart, %s vision" % name, closest(used, m) >= 13)
 check("(control) the two oranges of 3.1.1 would fail", closest(["#fdae61", "#fdae6b"], VISION["normal"]) < 13)
 
+check("in the middle: the species and the length, not the sample", M.centre("sample_1", "Daucus carota", 150000), [r"$\mathit{Daucus\ carota}$", "150,000 bp"])
+check("in the middle without a species: the sample, upright", [M.centre("NC_1.1", x, 150000)[0] for x in ("NC_1.1", "")], ["NC_1.1"] * 2)
+for name, want in (("Solanum lycopersicum var. cerasiforme", r"$\mathit{Solanum\ lycopersicum}$ var. $\mathit{cerasiforme}$"), ("Panax ginseng", r"$\mathit{Panax\ ginseng}$"),
+                   ("Panax sp.", r"$\mathit{Panax}$ sp."), ("Aus varius", r"$\mathit{Aus\ varius}$")):
+    check("italics: %s" % name, M.scientific(name), want)
 print()
 print("%d checks, %d failed" % (RUN[0], len(FAIL)))
 for f in FAIL:

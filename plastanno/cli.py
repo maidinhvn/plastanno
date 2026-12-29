@@ -108,6 +108,33 @@ def folder_name(path, all_paths):
     return path.stem if sum(p.stem == path.stem for p in all_paths) == 1 else path.name
 
 
+def sample_names(paths):
+    """{path: name of the genome in its outputs}: the name in each FASTA header, or, when two files have
+    the same one there (every assembly called scaffold_1, say), the file names. No two are the same,
+    so that the .fsa and .tbl files of a batch can be joined into one submission."""
+    from plastanno.output.writers import _sanitize_id, output_name
+
+    def header(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            first = next((x for x in f if x.strip()), "").strip().lstrip("\ufeff")
+        return first[1:].split()[0] if first.startswith(">") and first[1:].split() else path.stem
+
+    names = [output_name(_sanitize_id(header(p))) for p in paths]
+    if len({x.lower() for x in names}) < len(names):
+        names, used = [], set()
+        for p in paths:
+            base = name = output_name(folder_name(p, paths))
+            k = 1
+            while name.lower() in used:
+                k += 1
+                name = output_name("%s_%d" % (base[:40], k))
+            used.add(name.lower())
+            names.append(name)
+        print("NOTE: some of these files have the same name in their FASTA header, so the genomes are\n"
+              "      called after the files.")
+    return dict(zip(paths, names))
+
+
 def cmd_batch(args):
     """Annotate multiple plastomes in a directory."""
     input_dir = Path(args.input_dir)
@@ -122,6 +149,7 @@ def cmd_batch(args):
     output = Path(args.output or "plastanno_batch_output")
     output.mkdir(parents=True, exist_ok=True)
 
+    names = sample_names(fastas)
     results = []
     for i, fa in enumerate(fastas, 1):
         print(f"\n[{i}/{len(fastas)}] {fa.name}")
@@ -130,6 +158,7 @@ def cmd_batch(args):
             result = run(
                 input_fasta = str(fa),
                 output_dir  = str(output / folder_name(fa, fastas)),
+                prefix      = names[fa],
                 threads     = args.threads,
                 no_plot     = args.no_plot,
                 reference   = args.reference,

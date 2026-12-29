@@ -39,17 +39,33 @@ def _populate_proteins(annotations, genome_seq, genome_len=None):
             continue
         ann.protein = ""
         seq = _coords.extract(genome_seq, ann, genome_len)
+        whole = len(seq) % 3 == 0
         seq = seq[: len(seq) // 3 * 3]
         if len(seq) < 3:
             continue
         aa = str(Seq(seq).translate(table=11))
+        if getattr(ann, "edits_stops", False) and whole:
+            ann.edited_codons = edited = edited_codons(seq)
+            for i, _, residue in edited:
+                aa = aa[:i] + ("*" if residue == "TERM" else residue) + aa[i + 1:]
         if aa.endswith("*"):
             aa = aa[:-1]
-        starts = ("ATG", *SPECIAL_START_CODONS.get(ann.gene_name, ()),
+        starts = ("ATG", *(["ACG"] if ann.edits_stops or ann.acg_agreed else []), *SPECIAL_START_CODONS.get(ann.gene_name, ()),
                   *PLACED_START_CODONS.get(ann.gene_name, ()))
         if aa and seq[:3].upper() in starts and aa[0] != "M":
             aa = "M" + aa[1:]
         ann.protein = aa
+
+
+def edited_codons(seq):
+    """[(number of the codon, codon, what it is read as)] of a CDS whose stop codons are edited:
+    U to C turns TAA and TAG into codons of Gln and TGA into one of Arg; C to U makes the last
+    codon CAA, CAG or CGA a stop codon."""
+    codons = [seq[i:i + 3].upper() for i in range(0, len(seq), 3)]
+    out = [(i, c, "R" if c == "TGA" else "Q") for i, c in enumerate(codons[:-1]) if c in STOP_CODONS]
+    if codons[-1] in ("CAA", "CAG", "CGA"):
+        out.append((len(codons) - 1, codons[-1], "TERM"))
+    return out
 
 
 def merge_same_calls(annotations):
@@ -110,6 +126,7 @@ def finalize_qc(annotations, genome_seq, boundary_conflict_bp=None, genome_len=N
         ann.notes = [n for n in ann.notes if not str(n).startswith(QC)]
         ann.orf_incomplete = False
         ann.rna_edited_start = False
+        ann.edited_codons = []
         ann.geometry_invalid = False
 
     _populate_proteins(annotations, genome_seq, genome_len)
@@ -159,9 +176,15 @@ def finalize_qc(annotations, genome_seq, boundary_conflict_bp=None, genome_len=N
             ann.notes.append(QC + "internal stop codon(s) (n=%d): possible pseudogene "
                              "or RNA-editing site" % n_stop)
 
-        if not ann.is_pseudogene and start_needs_editing(
-                ann.gene_name, _coords.extract(genome_seq, ann, genome_len)[:3]):
+        first = _coords.extract(genome_seq, ann, genome_len)[:3].upper()
+        if not ann.is_pseudogene and (start_needs_editing(ann.gene_name, first) or
+                                      (first == "ACG" and (ann.edits_stops or ann.acg_agreed))):
             ann.rna_edited_start = True
+        if ann.edited_codons:
+            inner = sum(x[2] != "TERM" for x in ann.edited_codons)
+            ann.notes.append(QC + "RNA editing assumed, as in related plastomes: " + "; ".join(
+                ["%d stop codon(s) read as Gln or Arg" % inner] * bool(inner)
+                + ["the last codon read as a stop codon"] * (inner < len(ann.edited_codons))))
 
         # a CDS that is not a whole number of codons cannot be read; keep the
         # coordinates, drop the meaningless translation, mark it partial
@@ -267,10 +290,12 @@ def submission_check(annotations, genome_seq, genome_len=None):
             if codons and codons[0] not in TABLE11_STARTS and \
                     not getattr(ann, "rna_edited_start", False):
                 problems.append("no valid start codon (%s)" % codons[0])
-            if len(seq) % 3 or not codons or codons[-1] not in STOP_CODONS:
+            made = any(x[2] == "TERM" for x in getattr(ann, "edited_codons", ()))
+            if len(seq) % 3 or not codons or (codons[-1] not in STOP_CODONS and not made):
                 problems.append("no stop codon at the 3' end (%s)" % (seq[-3:] or "-"))
         # the last codon is the terminal stop when there is one, and is examined above
-        internal = sum(1 for c in codons[:-1] if c in STOP_CODONS)
+        read = {x[0] for x in getattr(ann, "edited_codons", ())}         # read through by RNA editing
+        internal = sum(1 for i, c in enumerate(codons[:-1]) if c in STOP_CODONS and i not in read)
         if internal:
             problems.append("%d internal stop codon(s)" % internal)
         completed = [str(n)[len(COMPLETED_3P):] for n in ann.notes if str(n).startswith(COMPLETED_3P)]
@@ -298,7 +323,7 @@ def submission_check(annotations, genome_seq, genome_len=None):
         failing.append((ann, problems
                         or ["start codon moved by the pipeline"] * bool(moved)
                         + ["3' end completed by the pipeline"] * bool(completed)
-                        + ["found by searching the inverted repeats"] * bool(outside)))
+                        + ["found outside its usual region"] * bool(outside)))
     return failing
 
 

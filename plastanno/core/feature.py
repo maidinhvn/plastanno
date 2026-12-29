@@ -68,6 +68,14 @@ class Feature:
     # which in plastids is created by C-to-U RNA editing. GenBank marks such a CDS
     # with /exception="RNA editing"; without it the start codon is simply illegal.
     rna_edited_start: bool = False
+    # Set by annotate/settle_ends in ferns and hornworts, for a CDS whose ends nearly all related
+    # plastomes share: a stop codon inside it is one that RNA editing (U to C) removes.
+    edits_stops     : bool = False
+    # True when nearly all related plastomes begin this CDS at the same ACG.
+    acg_agreed      : bool = False
+    # Codons that RNA editing changes: [(number of the codon from 0, codon, "Q"/"R"/"TERM")].
+    # Derived by core.finalize from the final coordinates.
+    edited_codons   : List[tuple] = field(default_factory=list)
     # Other callers' models for this same locus, kept whatever the flagging
     # threshold is: [{source, start, end, wrapped, distance_bp, structural}]
     alternatives    : List[dict] = field(default_factory=list)
@@ -132,6 +140,7 @@ class Feature:
             "orf_incomplete"  : self.orf_incomplete,
             "frameshifts"     : self.frameshifts,
             "rna_edited_start": self.rna_edited_start,
+            "edited_codons"   : [list(x) for x in self.edited_codons],
             "pseudogene_reason": self.pseudogene_reason,
             "notes"           : self.notes,
         }

@@ -128,8 +128,13 @@ def run(
     genome_seq = str(record.seq).upper()       # lower case is soft-masking, not another base
     accession  = record.id
     genome_len = len(genome_seq)
-    prefix     = prefix or accession
+    from .output.writers import _sanitize_id, output_name
+    asked      = prefix
+    prefix     = output_name(prefix or _sanitize_id(accession))
     print(f"      {accession} — {genome_len:,} bp")
+    if asked and asked != prefix:
+        print(f"      NOTE: '{asked}' is written '{prefix}' in the output. NCBI takes names without\n"
+              f"            spaces and with fewer than 50 characters. Choose another with --prefix.")
 
     # Load gene catalog
     with open(GENE_CAT) as f:
@@ -376,6 +381,19 @@ def run(
         print(f"      boundaries re-placed: {n3} (inventory unchanged: "
               f"{sum(before3.values())} features)")
 
+    # ── Step 6b-iv: gene ends against related plastomes ───────────────────────
+    # The last step that may move a CDS or an rRNA, or add a gene. It needs the final names and
+    # the final tRNAs: all gene ends of the genome together choose its relatives.
+    from .annotate import settle_ends
+    from .annotate.relatives import panel
+    annotations, _told, _log, _ranked = settle_ends.run(annotations, genome_seq, gene_catalog)
+    near = [dict(zip(("accession", "species", "genus", "family"), panel().genomes[g]), identity=100 * s)
+            for g, s in _ranked[:5]]
+    print("\n[6b-iv] gene ends against related plastomes (nearest: %s)"
+          % (", ".join(x["species"] for x in near[:3]) or "none"))
+    for line in _log:
+        print(f"      {line}")
+
     # ── Step 6c: Finalise annotation content ──────────────────────────────────
     # Every check that can change a feature runs here, once, BEFORE the counts below
     # are printed and before any file is written. It used to sit inside the writer,
@@ -403,6 +421,12 @@ def run(
         print("      CDS to check before submission: %d (flagged NEEDS_REVIEW, "
               "listed in the report)" % len(_unsubmittable))
 
+    # The flags last, on the final ends (core/flags.py).
+    from .core.coords import transcript_parts
+    from .core.flags import set_flags
+    from .annotate.relatives import whole
+    set_flags(annotations, _told, lambda a: len(whole(transcript_parts(a, genome_len), genome_len)))
+
     high   = sum(1 for a in annotations if a.flag == "HIGH")
     medium = sum(1 for a in annotations if a.flag == "MEDIUM")
     review = sum(1 for a in annotations if a.flag == "NEEDS_REVIEW")
@@ -416,7 +440,7 @@ def run(
         accession    = accession,
         genome_len   = genome_len,
         ir_boundaries= ir_boundaries,
-        relatives    = relatives,
+        relatives    = near,
         run_warnings = run_warnings,
         out_dir      = out_dir,
         prefix       = prefix,
@@ -434,7 +458,6 @@ def run(
     # writer had silently been removed is how a whole batch was once recorded as
     # annotated with no GenBank file on disk.
     from .output.verify import verify_outputs
-    from .output.writers import _sanitize_id
     verify_outputs(out_dir, _sanitize_id(prefix))
 
     # Provenance sidecar. A new file, so no existing output is altered: the

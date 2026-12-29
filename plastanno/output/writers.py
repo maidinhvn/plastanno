@@ -10,6 +10,7 @@ Improvements over v1:
 """
 import re
 import hashlib
+import unicodedata
 from pathlib import Path
 from typing import List, Dict
 from datetime import datetime
@@ -34,22 +35,60 @@ def _sanitize_id(name):
     comma or whitespace (the FASTA/GenBank convention), and map any remaining
     invalid character to '_'. Idempotent — a clean accession such as
     'NC_053537.1' is returned unchanged. A FASTA header like
-    'Centella_asiatica_CA1_plastid, complete genome' becomes
-    'Centella_asiatica_CA1_plastid'."""
+    'Daucus_carota_DC1_plastid, complete genome' becomes
+    'Daucus_carota_DC1_plastid'."""
     base = re.split(r"[,\s]", str(name).strip(), 1)[0]
     base = re.sub(r"[^A-Za-z0-9_.\-]", "_", base).strip("_")
     return base or "seq"
 
 
-def _locus_name(name, maxlen=16):
-    """A spec-valid GenBank LOCUS name: sanitized and at most `maxlen` characters
-    (the GenBank locus field is columns 13-28). A long name's distinguishing part
-    is often its suffix (e.g. a sample tag CA1/CA2/CA18), so a blind truncation
-    would make several genomes collide on one LOCUS name; we therefore keep a
-    prefix plus a short hash of the full name to stay short AND unique."""
+SEQID_MAX = 49          # NCBI takes fewer than 50 characters; table2asn writes no record for a longer name
+
+
+def output_name(text):
+    """The name of a genome in all of its outputs, made from a file name, --prefix or a FASTA name.
+
+    A space does not end the name here, as it does in a FASTA header: `Solanum tuberosum.fasta`
+    and `Solanum melongena.fasta` would both become `Solanum`, and the second would overwrite
+    the first. Accents are dropped, other characters become '_', and a name too long for NCBI is cut
+    and closed with four characters computed from the whole name, so that two long names stay different."""
+    text = unicodedata.normalize("NFKD", str(text).replace("\u0111", "d").replace("\u0110", "D"))
+    base = re.sub(r"[^A-Za-z0-9_.\-]+", "_", "".join(c for c in text if not unicodedata.combining(c))).strip("_")
+    if len(base) > SEQID_MAX:
+        base = "%s_%s" % (base[:SEQID_MAX - 5], hashlib.md5(base.encode()).hexdigest()[:4])
+    return base or "seq"
+
+
+_RANKS = {"var", "subsp", "ssp", "f", "cf", "aff", "x"}
+_SAYS_NOTHING = {"plastid", "plastome", "chloroplast", "cp", "complete", "genome"}
+
+
+def _locus_name(name, organism=None, maxlen=16):
+    """The name on the LOCUS line of the .gb, which has room for `maxlen` characters (columns 13-28).
+
+    A longer name that begins with the species is abbreviated as botanists do, with as few steps
+    as it takes: Solanum_tuberosum -> S_tuberosum, Daucus_carota_DC1_plastid -> D_carota_DC1,
+    Solanum_lycopersicum_var_cerasiforme -> S_l_cerasiforme. Any other is cut, and four characters
+    computed from the whole name keep two samples apart whose names differ at the end only. The
+    whole name stands in ACCESSION and VERSION, and in the .tbl and .fsa."""
     base = _sanitize_id(name)
     if len(base) <= maxlen:
         return base
+    species = [w for w in re.findall(r"[a-z0-9-]+", (organism or "").lower()) if w not in _RANKS]
+    words, taxon = [w for w in base.split("_") if w], []
+    while words and len(taxon) < len(species):
+        w = words.pop(0)
+        if w.lower().strip(".") in _RANKS:
+            continue
+        if w.lower() != species[len(taxon)]:
+            break
+        taxon.append(w)
+    if species and len(taxon) == len(species):
+        rest = [w for w in words if w.lower() not in _SAYS_NOTHING]
+        for k in range(len(taxon) + 1):                       # the genus first, the last word last
+            short = "_".join([w[0] for w in taxon[:k]] + taxon[k:] + rest)
+            if len(short) <= maxlen:
+                return short
     h = hashlib.md5(str(name).encode()).hexdigest()[:4]
     return f"{base[:maxlen - 5]}_{h}"
 
@@ -106,7 +145,7 @@ def write_genbank(annotations, genome_seq, accession,
     record = SeqRecord(
         seq,
         id          = _sanitize_id(accession),
-        name        = _locus_name(accession),   # valid GenBank LOCUS (<=16 chars, no comma)
+        name        = _locus_name(accession, organism),
         description = definition,
     )
     record.annotations["molecule_type"]      = "DNA"
@@ -179,7 +218,7 @@ def write_genbank(annotations, genome_seq, accession,
             qualifiers["trans_splicing"] = [None]
 
         # Add protein sequence for CDS
-        if getattr(ann, "rna_edited_start", False):
+        if getattr(ann, "rna_edited_start", False) or getattr(ann, "edited_codons", None):
             qualifiers["exception"] = ["RNA editing"]
         if ann.gene_type == "CDS" and ann.protein:
             qualifiers["translation"] = [ann.protein]
@@ -433,6 +472,27 @@ def write_fsa(genome_seq, accession, out_path, organism=None):
     return out_path
 
 
+def _codon_place(parts, number):
+    """Where codon `number` (from 0) lies, as a feature table writes it: 1-based, complement() on
+    the minus strand, join() when an intron divides the codon. parts: as _exon_parts gives them."""
+    bases, passed = [], 0
+    for (s, e), st in parts:
+        for i in range(max(0, 3 * number - passed), min(e - s, 3 * number + 3 - passed)):
+            bases.append((s + i + 1 if st != -1 else e - i, st))
+        passed += e - s
+    runs = []
+    for p, st in bases:
+        if runs and runs[-1][2] == st and abs(p - runs[-1][1]) == 1:
+            runs[-1][1] = p
+        else:
+            runs.append([p, p, st])
+    if len({st for *_, st in runs}) == 1 and runs[0][2] == -1:
+        text = ",".join("%d..%d" % (b, a) for a, b, _ in reversed(runs))
+        return "complement(%s)" % (text if len(runs) == 1 else "join(%s)" % text)
+    text = ",".join("%d..%d" % (a, b) if st != -1 else "complement(%d..%d)" % (b, a) for a, b, st in runs)
+    return text if len(runs) == 1 else "join(%s)" % text
+
+
 def write_tbl(annotations, accession, out_path, organism=None, genome_len=None,
               locus_tag_prefix=None):
     """Write an NCBI 5-column feature table (.tbl).
@@ -512,18 +572,14 @@ def write_tbl(annotations, accession, out_path, organism=None, genome_len=None,
             # table2asn translates the CDS itself and an ACG start yields a protein
             # that does not begin with Met (BadProteinStart). /transl_except names
             # the edited codon explicitly, exactly as the reference records do.
-            fs, fe = parts[0][0]
-            st0 = parts[0][1]
-            if st0 == -1:
-                pos = "%d..%d" % (fe - 2, fe)
-                pos = "complement(%s)" % pos
-            else:
-                pos = "%d..%d" % (fs + 1, fs + 3)
             # /transl_except ALONE. Pairing it with /exception="RNA editing" is
             # rejected (TranslExceptAndRnaEditing): the reference records can use
             # the bare exception because they carry a /translation, but a feature
             # table has none, so the edited codon must be named explicitly.
-            lines.append("\t\t\ttransl_except\t(pos:%s,aa:Met)" % pos)
+            lines.append("\t\t\ttransl_except\t(pos:%s,aa:Met)" % _codon_place(parts, 0))
+        for number_, _, residue in getattr(ann, "edited_codons", ()):
+            lines.append("\t\t\ttransl_except\t(pos:%s,aa:%s)" % (
+                _codon_place(parts, number_), {"Q": "Gln", "R": "Arg"}.get(residue, residue)))
         if ann.gene_type == "CDS":
             lines.append("\t\t\ttransl_table\t11")
             if partial or ann.protein:
@@ -573,12 +629,16 @@ def write_report(annotations, accession, genome_len,
             for w in warns:
                 f.write(f"  ! {w}\n")
 
-        # Top relatives
-        f.write(f"\nTop relatives:\n")
+        # Nearest plastomes of the table of gene ends (annotate/relatives.py)
+        f.write("\nNearest published plastomes (identity of the 36 bases around every gene end):\n")
         for r in relatives[:5]:
-            f.write(f"  {r['accession']:<15} "
-                    f"{r['pident']:.1f}% "
-                    f"{r.get('genus','')}\n")
+            f.write(f"  {r['identity']:5.1f}%  {r['species']}"
+                    f"{' (' + r['family'] + ')' if r.get('family') else ''}, {r['accession']}\n")
+        if relatives:
+            f.write("  They show that the sample is what it should be. They are not a phylogeny, and only one\n"
+                    "  to three species of each genus are in the table.\n")
+        else:
+            f.write("  none\n")
 
         # Gene summary
         cds   = [a for a in annotations if a.gene_type=="CDS" and not a.is_pseudogene]
@@ -635,10 +695,25 @@ def write_report(annotations, accession, genome_len,
         high   = sum(1 for a in annotations if a.flag=="HIGH")
         medium = sum(1 for a in annotations if a.flag=="MEDIUM")
         review = sum(1 for a in annotations if a.flag=="NEEDS_REVIEW")
-        f.write(f"\nConfidence:\n")
-        f.write(f"  HIGH        : {high}\n")
-        f.write(f"  MEDIUM      : {medium}\n")
-        f.write(f"  NEEDS_REVIEW: {review}\n")
+        f.write(f"\nConfidence (how many related plastomes have the same gene ends):\n")
+        f.write(f"  HIGH        : {high:>3}  every end as in at least 90% of them\n")
+        f.write(f"  MEDIUM      : {medium:>3}  an end as in 50-90%, or too few can tell; pseudogenes\n")
+        f.write(f"  NEEDS_REVIEW: {review:>3}  an end as in fewer than half, another number of exons, "
+                "or rejected by NCBI's validator\n")
+
+        # What was taken from the related plastomes, and assumed about RNA editing
+        from ..annotate.settle_ends import NOTE as TAKEN
+        taken = [(a, str(n)[len(TAKEN):]) for a in annotations for n in a.notes if str(n).startswith(TAKEN)]
+        if taken:
+            f.write(f"\nTaken from related plastomes ({len(taken)}):\n")
+            for a, text in sorted(taken, key=lambda x: x[0].start):
+                f.write(f"  {a.gene_name:<10} {a.start + 1}..{a.end} ({'+' if a.strand == 1 else '-'})  {text}\n")
+        edited = [a for a in cds if a.edited_codons]
+        if edited:
+            f.write(f"\nRNA editing: stop codons are read through, or made by editing, in {len(edited)} CDS, as in related "
+                    "plastomes.\n  They are written with /exception=\"RNA editing\"; no RNA of this sample was seen.\n")
+            f.write(textwrap.fill(", ".join("%s (%d)" % (a.gene_name, len(a.edited_codons)) for a in sorted(
+                edited, key=lambda x: x.start)), width=96, initial_indent="  ", subsequent_indent="  ") + "\n")
 
         # Every CDS NCBI's validator would reject (finalize.submission_check), in one place,
         # so a submitter knows exactly what to fix before running table2asn.
@@ -658,11 +733,11 @@ def write_report(annotations, accession, genome_len,
                 f.write(f"  {a.gene_name:<10} {a.start + 1}..{a.end} "
                         f"({'+' if a.strand == 1 else '-'})  {why}\n")
         moved5 = [a for a in repaired if "start codon was moved" in note_of(a)]
-        outside = [a for a in repaired if a not in moved5 and "searching the inverted repeats" in note_of(a)]
+        outside = [a for a in repaired if a not in moved5 and re.search("searching the (inverted repeats|whole genome)", note_of(a))]
         done3 = [a for a in repaired if a not in moved5 and a not in outside]
         for group, what in ((done3, "pass only because the pipeline completed their 3' end"),
                             (moved5, "pass only because the pipeline moved their start codon"),
-                            (outside, "pass, but were found by searching the inverted repeats")):
+                            (outside, "pass, but were found outside their usual region")):
             if not group:
                 continue
             f.write(f"  {len(group)} CDS {what}; "
@@ -809,7 +884,7 @@ def write_all(annotations, genome_seq, accession,
             # the map with the message below.
             from plastanno.viz import plastome_circular_map as _pcm
             _rec = next(_SeqIO.parse(str(gb_path), "genbank"))
-            _ir = _pcm.ir_from_blast(str(_rec.seq).upper()) or _pcm.ir_from_annotation(_rec)
+            _ir = _pcm.ir_from_regions(ir_boundaries, genome_len) or _pcm.ir_from_blast(str(_rec.seq).upper()) or _pcm.ir_from_annotation(_rec)
             # Label the map with the real taxon; the generic placeholder is no more
             # informative than the sequence id, so prefer the id in that case.
             _org = (_rec.annotations.get("organism") or "").strip()

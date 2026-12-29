@@ -37,8 +37,8 @@ def outputs(accession, prefix, **k):
     return Path(d), [f.name for f in files], o.getvalue()
 
 print("1. The two files carry one name, whatever the user's FASTA file says")
-for acc, prefix, name in (("contig_1", "Daucus_carota", "Daucus_carota"), ("CA1_plastid,", "CA1_plastid, complete genome", "CA1_plastid"), ("NC_1.1", "NC_1.1", "NC_1.1")):
-    d, files, said = outputs(acc, prefix, organism="Centella asiatica")
+for acc, prefix, name in (("contig_1", "Daucus_carota", "Daucus_carota"), ("DC1_plastid,", "DC1_plastid, complete genome", "DC1_plastid"), ("NC_1.1", "NC_1.1", "NC_1.1")):
+    d, files, said = outputs(acc, prefix, organism="Daucus carota")
     fsa, tbl = d / (name + ".fsa"), d / (name + ".tbl")
     check("%s: .fsa and .tbl are written" % name, {fsa.name, tbl.name} <= set(files))
     check("%s: same name" % name, (open(fsa).readline().split()[0], open(tbl).readline().split()), (">" + name, [">Feature", name]))
@@ -54,6 +54,36 @@ for org in (None, "", "  ", "Viridiplantae"):
 write_fsa(G, "a", d / "x", organism="Aus bus] [gcode=1\n>b"); h = open(d / "x").read()
 check("brackets and line breaks in the taxon cannot break the header", (h.split("\n")[1], h.split("\n")[0].count("["), "[gcode=11]" in h.split("\n")[0]), (G[:70], 5, True))
 
+print("1b. The name of a genome: no spaces, fewer than 50 characters, never the same for two")
+from plastanno.output.writers import _sanitize_id, output_name                  # noqa: E402
+long_ = "Solanum_lycopersicum_var_cerasiforme_isolate_Kyoto_2023_replicate_"
+for text, want in (("Solanum tuberosum", "Solanum_tuberosum"), ("Solanum melongena", "Solanum_melongena"), ("NC_053537.1", "NC_053537.1"), ("DC1", "DC1"),
+                   ("rau m\u00e1 (Kyoto) #1", "rau_ma_Kyoto_1"), ("\u0110inh l\u0103ng", "Dinh_lang"), ("a__b-c", "a__b-c"), ("x" * 49, "x" * 49), ("(?)", "seq"), ("", "seq")):
+    check("%r" % text[:30], output_name(text), want)
+two = [output_name(long_ + k) for k in "12"]
+check("a long name is cut to 49 and stays different", ([len(x) for x in two], two[0] != two[1], two[0][:44]), ([49, 49], True, long_[:44]))
+for x in two + ["x" * 50, "Solanum tuberosum", "DC1_plastid,"]: check("made once, it does not change again (%s)" % x[:20], (_sanitize_id(output_name(x)), output_name(output_name(x))), (output_name(x),) * 2)
+def batch(**files):
+    d = Path(tempfile.mkdtemp())
+    for k, v in files.items(): (d / k.replace("__", ".").replace("_0_", " ")).write_text(v)
+    with contextlib.redirect_stdout(io.StringIO()): return {p.name: v for p, v in cli.sample_names(cli.genome_files(d)).items()}
+check("batch: the names in the headers", batch(a__fa=">DC1_plastid, complete genome\nA", b__fa="\n>DC2_plastid x\nA"), {"a.fa": "DC1_plastid", "b.fa": "DC2_plastid"})
+check("batch: the file names when two headers are the same", batch(a__fa=">scaffold_1 x\nA", b__fa=">Scaffold_1\nA", c__fa=">b\nA"), {"a.fa": "a", "b.fa": "b", "c.fa": "c"})
+check("batch: no two the same after the change of characters", batch(a_0_b__fa=">s\nA", a_b__fa=">s\nA", a_b__fasta=">s\nA"), {"a b.fa": "a_b", "a_b.fa": "a_b.fa", "a_b.fasta": "a_b.fasta"})
+check("batch: two that differ in a space only", sorted(batch(a_0_b__fa=">s\nA", **{"a_b__fna": ">s\nA"}).values()), ["a_b", "a_b_2"])
+check("batch: a file without a header", batch(a__fa="ACGT", b__fa=""), {"a.fa": "a", "b.fa": "b"})
+print("1c. The LOCUS line: 16 characters that can be read")
+from plastanno.output.writers import _locus_name                                # noqa: E402
+for name, org, want in (("Solanum_tuberosum", "Solanum tuberosum", "S_tuberosum"), ("Solanum_aethiopicum", "Solanum aethiopicum", "S_aethiopicum"),
+                        ("Daucus_carota_DC1_plastid", "Daucus carota", "D_carota_DC1"), ("Daucus_carota_DC11_plastid", "Daucus carota", "D_carota_DC11"),
+                        ("Solanum_lycopersicum_var_cerasiforme", "Solanum lycopersicum var. cerasiforme", "S_l_cerasiforme"),
+                        ("Solanum_lycopersicum_var_cerasiforme_DC1", "Solanum lycopersicum var. cerasiforme", "S_l_c_DC1"),
+                        ("NC_053537.1", "Gynostemma yixingense", "NC_053537.1"), ("Oryza_sativa", "Oryza sativa", "Oryza_sativa"), ("DC1_plastome", "Daucus carota", "DC1_plastome")):
+    check("%s of %s" % (name, org), _locus_name(name, org), want)
+odd = [_locus_name(x, o) for x, o in (("Solanum_tuberosum", None), ("Solanum_tuberosum", "Panax ginseng"), ("Solanum_tuberosum", "Solanum"), ("Sample_from_Kyoto_1", "Panax ginseng"), ("Sample_from_Kyoto_2", "Panax ginseng"))]
+check("another name is cut, and two stay different", ([len(x) for x in odd if len(x) > 16], odd[0][:11], len(set(odd[3:]))), ([], "Solanum_tub", 2))
+d, _, _ = outputs("a", "Solanum_tuberosum", organism="Solanum tuberosum"); head = open(d / "Solanum_tuberosum.gb").read()[:600]
+check("in the file: short on the LOCUS line, whole in ACCESSION and VERSION", (head.split()[1], re.search(r"ACCESSION +(\S+)", head).group(1), re.search(r"VERSION +(\S+)", head).group(1)), ("S_tuberosum", "Solanum_tuberosum", "Solanum_tuberosum"))
 print("2. The output check refuses a pair that table2asn would not match")
 def refused(text):
     d, _, _ = outputs("a", "a"); open(d / "a.fsa", "w").write(text)

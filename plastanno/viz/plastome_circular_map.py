@@ -114,6 +114,16 @@ def ir_from_blast(seq):
     return (*irb, *ira, max(between, outside), best[0], min(between, outside))
 
 
+def ir_from_regions(found, L):
+    """The same seven numbers from the regions the run has found ({name: (start, end)}, 0-based,
+    half-open, start > end across position 1), so that the map and the .report agree; or None."""
+    if not all(k in (found or {}) for k in ("LSC", "IRb", "SSC", "IRa")):
+        return None
+    size = {k: (e - s) % L or L for k, (s, e) in found.items()}
+    (bs, be), (as_, ae) = found["IRb"], found["IRa"]
+    return (bs % L + 1, (be - 1) % L + 1, as_ % L + 1, (ae - 1) % L + 1, size["LSC"], size["IRb"], size["SSC"])
+
+
 def ir_from_annotation(rec):
     """Use annotated repeat_region features (>=2) as IR, or None."""
     irs = [(int(f.location.start) + 1, int(f.location.end))
@@ -188,6 +198,20 @@ def _mathit(name: str) -> str:
         else:
             out.append(ch)
     return "$\\mathit{" + "".join(out) + "}$"
+
+
+_RANK = re.compile(r"(?<!\S)(var\.|subsp\.|ssp\.|f\.|sp\.|cf\.|aff\.|\u00d7)(?!\S)")
+
+
+def scientific(name):
+    """A taxon name in italics, but its rank upright: Solanum lycopersicum var. cerasiforme."""
+    return " ".join(x if _RANK.fullmatch(x) else _mathit(x.strip()) for x in _RANK.split(name) if x.strip())
+
+
+def centre(name, organism, L):
+    """The lines in the middle of the map: the species in italics and the length. The name of the
+    sample is that of the file; it stands here, upright, only when no species was given."""
+    return [name if organism in (name, "") else scientific(organism), f"{L:,} bp"]
 
 
 class _Ink:
@@ -464,9 +488,7 @@ def paint(ax, lay, organism):
         ax.text(n["x"], n["y"], n["text"].replace("$", r"\$"), fontsize=NAME_PT, style="italic",
                 rotation=n["rotation"], rotation_mode="anchor", ha="left", va="baseline", zorder=6)
 
-    # centre: scientific name in italics, accession, total size
-    rec_id = lay["rec"].id
-    lines = [_mathit(organism)] + ([rec_id] if rec_id != organism else []) + [f"{L:,} bp"]
+    lines = centre(lay["rec"].id, organism, L)
     for i, s in enumerate(lines):
         ax.text(0, 4.2 * ((len(lines) - 1) / 2 - i), s, fontsize=8, ha="center", va="center", zorder=6)
 

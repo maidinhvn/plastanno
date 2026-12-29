@@ -31,10 +31,9 @@ A 7-step pipeline (`plastanno/pipeline.py`):
 2. **IR detection** (`identify/ir_detector.py`) — self-BLASTN; the longest
    minus-strand HSP ≥ 10 kb defines the inverted-repeat pair → `{LSC, IRb, SSC, IRa}`.
 3. **Closest relatives** (`identify/closest_rel.py`) — BLAST against genus
-   representatives. The list goes into the report. It also decides which reference
-   proteins Engine A tries first, when a relative has proteins in the database. That is
-   usual in ferns, gymnosperms and bryophytes and rare in angiosperms, where the same
-   five are then tried. No annotation is copied from a relative.
+   representatives. It decides which reference proteins Engine A tries first, when a
+   relative has proteins in the database. That is usual in ferns, gymnosperms and
+   bryophytes and rare in angiosperms, where the same five are then tried.
 4. **Two engines, in parallel:**
    - **Engine A — reference-based** (`identify/engine_a.py`): Exonerate
      `protein2genome` per gene (IR genes searched in both copies); rRNA via BLAST.
@@ -57,6 +56,11 @@ A 7-step pipeline (`plastanno/pipeline.py`):
    Each of the four has a `legacy` setting that restores the 2.0.5 behaviour:
    `--mode`, `--exon-mode`, `--trna-mode`, `--intron-mode`. `plastanno run
    --help` gives the measurement behind each default.
+6c. **Related plastomes** (`annotate/settle_ends.py`) — the finished gene ends are compared
+   with those of 4,400 published plastomes. Where at least 80 % of the 20 nearest have an
+   end elsewhere, it is moved there, if the gene remains sound; a gene that most of them
+   have and the run did not find is looked for. See
+   [Related plastomes](#related-plastomes).
 7. **Output** (`output/writers.py`).
 
 <p align="center">
@@ -279,7 +283,7 @@ assign the wrong taxon in an NCBI submission, and downstream tools that read
 `/organism` — for example CPJSdraw — will label every sample identically.
 
 ```bash
-plastanno run CA1.fasta -o out/ --prefix CA1 --organism "Centella asiatica"
+plastanno run DC1.fasta -o out/ --prefix DC1 --organism "Daucus carota"
 ```
 
 The name is written consistently to `DEFINITION`, `SOURCE`, `ORGANISM`,
@@ -287,22 +291,44 @@ the source feature's `/organism`, and the circular-map title. The source feature
 also carries `/mol_type="genomic DNA"` and `/organelle="plastid:chloroplast"`.
 
 Use `--prefix` to give each sample a short, unique id: it becomes the GenBank
-`LOCUS` name (which the format limits to 16 characters) and the output filenames.
-It is also the sequence name in the `.tbl` and the `.fsa`.
+`LOCUS` name and the output filenames. The `LOCUS` line has room for 16 characters, so a longer name is
+abbreviated there (`S_tuberosum` for `Solanum_tuberosum`); `ACCESSION` and `VERSION` hold the whole name.
+It is also the sequence name in the `.tbl` and the `.fsa`. Without `--prefix`, `run` takes the name
+of the FASTA file and `batch` the name in the FASTA header (the file names, when two headers are the
+same). Spaces, accents and other signs that NCBI does not take are replaced, and a name of 50
+characters or more is shortened, because `table2asn` writes no record for it.
 
 ### Submitting to GenBank
 
 1. Run with `--organism`, and read the "Submission check" and "Genes needing review" sections of the
    `.report`. Correct or mark those genes in the `.tbl`.
-2. Make a submission template (`.sbt`) with your names and addresses on the
-   [NCBI page](https://submit.ncbi.nlm.nih.gov/genbank/template/submission/).
-3. Build and check the submission file (`.sqn`); `table2asn` finds the `.tbl` beside the `.fsa`:
+2. Check the pair of files with `table2asn`, which finds the `.tbl` beside the `.fsa`. The template
+   (`.sbt`) with your names and addresses comes from this
+   [NCBI page](https://submit.ncbi.nlm.nih.gov/genbank/template/submission/):
 
 ```bash
-table2asn -t template.sbt -i out/CA1.fsa -V vb -Z
+table2asn -t template.sbt -i out/DC1.fsa -V vb -Z
 ```
 
-4. Read the `.val` file (NCBI's messages) and the `.gbf` file (the record as it will look).
+3. Read the `.val` file (NCBI's messages; there is none when nothing is wrong) and the `.gbf` file (the
+   record as it will look).
+4. Submit. NCBI takes a chloroplast genome without its nuclear genome through the
+   [GenBank portal](https://submit.ncbi.nlm.nih.gov/subs/genbank/) ("Eukaryote", then "any other
+   feature"); its [guide](https://www.ncbi.nlm.nih.gov/genbank/organelle_submit/) has the steps. Upload the
+   `.fsa` as the sequence and the `.tbl` as the "5-column tab-delimited feature table".
+   The `.sqn` that `table2asn` makes is for large submissions by e-mail.
+
+What Plastanno cannot know and the portal asks for: the authors, where and when the plant was collected
+(`geo_loc_name`, as in `Japan: Kyoto`, and `collection_date`, as in `2023-05`; NCBI requires both), an
+isolate or voucher number, and the sequencing technology. They can be typed in the portal, or be added to
+the header of the `.fsa`: `[isolate=DC1] [geo_loc_name=Japan: Kyoto] [collection_date=2023-05]`.
+
+Several genomes can go into one submission. Each has its own name, so the files are simply joined:
+
+```bash
+cat out/*/*.fsa > all.fsa
+cat out/*/*.tbl > all.tbl
+```
 
 - Use the `.fsa`, not your own FASTA file. `table2asn` matches the sequence to the `.tbl` by name; when
   the names differ, it leaves out every gene and says nothing.
@@ -348,28 +374,63 @@ summary, and `..._map.png` for the circular map.
 
 ### Flags and review notes
 
-Every CDS, tRNA and rRNA carries a confidence flag: `HIGH`, `MEDIUM` or
-`NEEDS_REVIEW`. It is written in the feature's `/note` in the `.gb`, and in the GFF3.
+Every CDS, tRNA and rRNA carries a flag. It is written in the feature's `/note` in the
+`.gb`, and in the GFF3. From 3.3.0 it says how many of the 20 nearest published plastomes
+that have the gene have its ends at the same places:
 
-From 3.1.0, a CDS also stays `NEEDS_REVIEW` when its note carries one of these
-markers:
+| Flag | Meaning |
+|---|---|
+| `HIGH` | every end is where at least 90 % of them have it |
+| `MEDIUM` | an end is where 50 to 90 % have it, or fewer than five can tell |
+| `NEEDS_REVIEW` | an end is where fewer than half have it, most of them have another number of exons, or the CDS would fail NCBI validation |
+
+The confidence is the smallest of these shares. The note `[support]` names the end and says
+where the others have it. A flag is about agreement: published records repeat each other's
+mistakes, so a gene can be `HIGH` and wrong, or `NEEDS_REVIEW` and right.
+
+Some ends lead to `MEDIUM` at most: the stop codon of a CDS, which follows from its reading
+frame; the starts of *ndhB*, *psbC* and *ndhD*, which are known from experiments; an intron
+that begins with GTGYG, as group II introns do, within three bases of the published one; and an
+end of a tRNA or rRNA within three bases of the published one.
+
+Other notes on a CDS:
 
 | Marker | Meaning |
 |---|---|
-| `[submission]` | the CDS as written would fail NCBI validation (table2asn, genetic code 11), and must be fixed before GenBank accepts the record; the rest of the record is not affected. The note says why (no valid start codon, no stop codon, internal stop codons) and which flag the CDS had. |
+| `[submission]` | the CDS as written would fail NCBI validation (table2asn, genetic code 11), and must be fixed before GenBank accepts the record; the rest of the record is not affected. The note says why (no valid start codon, no stop codon, internal stop codons). |
+| `[relatives]` | an end was moved to where the related plastomes have it, or the gene was found or built again from their gene ends |
 | `[3' completed]` | the pipeline trimmed the CDS back to its first in-frame stop, or extended it to the next one |
 | `[start moved]` | the pipeline moved a start that was not a start codon to the best-supported start nearby |
-| `[IR search]` | the gene was found by searching the inverted repeats, because its catalog region gave no complete hit |
+| `[IR search]` | the gene was found by searching the inverted repeats or the whole genome, because its usual region gave no complete hit |
 
-- A repair makes the ORF valid, but it does not prove the gene model right, so a
-  repaired CDS stays under review.
-- The `.report` lists these CDS in its "Submission check" section.
+- A repaired CDS is flagged like any other, by the ends it has now.
+- The `.report` lists the CDS to look at in its "Submission check" section.
 - Partial CDS and the RNA-editing exception are exempt from the check, as they are
   for the validator.
 - The RNA-editing exception is written for a CDS that starts at ACG, which editing turns
   into AUG: `/exception="RNA editing"` in the `.gb`, `transl_except` in the `.tbl`. A GTG
   start is valid as it stands and gets neither. 3.1.0 wrote them on GTG starts too; for
   files made with it, see the [3.1.1 changelog entry](CHANGELOG.md).
+
+### Related plastomes
+
+From 3.3.0, the package holds a table of the gene ends in 4,400 published plastomes, one to
+three species of each genus (`plastanno/data/gene_ends.npz`, 2.7 MB; made by
+`scripts/build/build_gene_ends.py`). For every gene end it has the 36 bases around it. The
+nearest plastomes are those whose bases around all gene ends are most like those of the sample.
+
+They are used for the flags, and for three corrections at the end of the run: an end is moved, a
+CDS with another number of exons is placed again, a CDS that was not found is looked for. Each needs
+at least five relatives and 80 % of them (90 % for an rRNA), and a CDS must have a start codon, a
+stop codon and an open frame afterwards. Published introns that are a base or two off the GTGYG
+motif are not followed, nor are published ends of tRNA genes. The `.report` lists every change.
+None of the three is done in lycophytes, of which the table has only ten.
+
+**Ferns and hornworts.** RNA editing changes U to C there, so a gene may have stop codons in the
+genome that are not in its RNA. When most of the nearest plastomes have such genes, stop codons are
+read through where the relatives agree on the ends of the gene. The CDS is then written
+with `/exception="RNA editing"`, and in the `.tbl` with one `transl_except` for each codon. This is
+an inference from related plastomes. RNA of the sample itself is not used.
 
 ### ndhB and psbC start later than in most GenBank records
 
@@ -395,7 +456,7 @@ panel and length templates, and `gene_catalog.json`.
 **The large reference databases (~266 MB compressed download, ~690 MB once
 extracted) are not in this Git repository** —
 GitHub's per-file size limit makes them unsuitable for version control. Only the
-small runtime configs (`gene_catalog.json`, `boundary_db/`, `exon_templates.json`)
+small runtime files (`gene_catalog.json`, `boundary_db/`, `exon_templates.json`, `gene_ends.npz`)
 are tracked. To run the tool after cloning, obtain the full `database/` in one of
 three ways:
 

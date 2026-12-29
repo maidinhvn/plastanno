@@ -350,6 +350,18 @@ def run_exonerate_gene(genome_seq, gene_name,
         all_hits = [h for h in all_hits
                     if not any(_coords.overlap_bp(h, k, genome_len) > 0 for k in ir_hits)] + ir_hits
 
+    # And the other way round: a gene of the repeat may lie in a single copy. ndhB does in
+    # Rhododendron, and it was never found there, whole and intact as it is. Whatever is still
+    # missing is looked for in the regions not searched yet; only a complete gene counts.
+    if exp and not any(passes(h) for h in all_hits) and len(irs) == 2:
+        searched = search_regs + ([] if in_ir else irs)
+        rest = [r for r in ir_boundaries.values() if r and r not in searched]
+        far = [h for h in search(rest) if passes(h)]
+        for h in far:
+            h.notes.append(IR_SEARCH + "found by searching the whole genome, because its usual "
+                           "region (%s) gave no complete hit" % region_key)
+        all_hits += far
+
     # Deduplicate by actual overlap, not by a 500-bp bucket of the start
     # coordinate: two hits 2 bp apart either side of a bucket edge both survived,
     # and two genuine copies inside one bucket were collapsed into one.
@@ -552,6 +564,14 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
                                 "strand":sstrand, "sid":sub_hsps[0]["sid"],
                             })
                     candidates.append(max(clusters, key=_rrna_rank))
+
+                # The strand most references have. In 85 of the 12,000 entries the gene was
+                # annotated, and so extracted, on the wrong strand; one of them set the strand
+                # of rrn16 and rrn23 in NC_039998.1.
+                plus = sum(c["strand"] == 1 for c in candidates)
+                if 2 * plus != len(candidates):
+                    candidates = [c for c in candidates
+                                  if (c["strand"] == 1) == (2 * plus > len(candidates))]
 
                 # Ties are common here and must not be broken by iteration order.
                 # Two reference subjects scoring exactly 5486.0 on the same rrn16

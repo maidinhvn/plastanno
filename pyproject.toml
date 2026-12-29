@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plastanno"
-version = "3.2.2"
+version = "3.3.0"
 description = "Dual-evidence, confidence-aware plastid genome (plastome) annotation"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -56,5 +56,5 @@ py-modules = []
 include = ["plastanno*"]
 
 [tool.setuptools.package-data]
-# small runtime configs only (~440 KB); the ~266 MB DB is fetched via `plastanno fetch-db`
-plastanno = ["data/*.json", "data/boundary_db/*"]
+# small runtime configs only (~3 MB); the ~266 MB DB is fetched via `plastanno fetch-db`
+plastanno = ["data/*.json", "data/*.npz", "data/boundary_db/*"]
