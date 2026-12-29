@@ -8,7 +8,7 @@ databases were, however, built before the evaluation split
 were withdrawn, and why no overall accuracy figure is quoted from 3.0.1 on. Figures
 in older entries were measured as each entry states, and are kept as a record.
 
-## [3.3.0] — unreleased
+## [3.3.0] — 2026-12-29
 
 Gene ends are compared with those of related plastomes, at the end of the run. This changes the flags of all genes, the
 annotation of ferns and hornworts greatly, and that of other plants a little. Includes everything under 3.2.2, which was
@@ -74,7 +74,7 @@ agreement with them, not correctness. The run takes 3 to 4 % longer (12 genomes)
   from it (`Solanum_tub_070d`). A name that begins with the species is now abbreviated (`S_tuberosum`).
 - **A name of 50 characters or more** is shortened. `table2asn` writes no record for it.
 
-## [3.2.2] — unreleased
+## [3.2.2] — not released by itself, part of 3.3.0
 
 Three start codons and the start of some 23S rRNA are corrected, rps12 is no longer lost, and the files for a
 GenBank submission can be used as they are. No other gene changes, and the reference database is that of 3.2.1 (no
