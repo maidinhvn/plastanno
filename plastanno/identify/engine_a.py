@@ -389,6 +389,13 @@ def _rrna_rank(c):
     return (c["bitscore"], c["len_sum"], c.get("sid", ""))
 
 
+# Reference entries (name, length) that are not used. In both records one copy of the inverted
+# repeat has the 23S gene beginning about 155 bp too early, the other copy has it right (2,810
+# bp). No other of the 3,000 references begins there. Longer alignments score higher, so these
+# two set the start in Primulaceae and Actinidiaceae.
+RRNA_WRONG_REFERENCES = {("NC_034678.1_rrn23", 2969), ("NC_034915.1_rrn23", 2968)}
+
+
 # First and last 20 bases of two tobacco rRNA genes (NC_001879.2).
 RRNA_ENDS = {
     "rrn16" : ("TCTCATGGAGAGTTCGATCC", "GCGGCTGGATCACCTCCTTT"),
@@ -490,7 +497,7 @@ def detect_rrna(genome_seq, rrna_dbs, threads=4):
             raw = []
             for line in r.stdout.strip().split("\n"):
                 p = line.split("\t")
-                if len(p) < 8: continue
+                if len(p) < 8 or (p[0], int(p[7])) in RRNA_WRONG_REFERENCES: continue
                 length = int(p[5])
                 if length < 50: continue
                 raw.append({

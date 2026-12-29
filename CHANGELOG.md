@@ -10,8 +10,9 @@ in older entries were measured as each entry states, and are kept as a record.
 
 ## [3.2.2] — unreleased
 
-Three start codons are corrected, rps12 is no longer lost, and the files for a GenBank submission can be used as
-they are. No other gene changes, and the reference database is that of 3.2.1 (no `fetch-db` needed after upgrading).
+Three start codons and the start of some 23S rRNA are corrected, rps12 is no longer lost, and the files for a
+GenBank submission can be used as they are. No other gene changes, and the reference database is that of 3.2.1 (no
+`fetch-db` needed after upgrading).
 
 ### Fixed
 
@@ -27,6 +28,9 @@ they are. No other gene changes, and the reference database is that of 3.2.1 (no
   and 38 green algae, whose rps12 is one uninterrupted gene. The parts are now also located directly, by the residues
   that all plants share, and 49 of the 57 genomes get their rps12. If pieces are found but do not make a gene, the
   `.report` now says so and gives the places.
+- **The 23S rRNA of primroses and kiwifruits began about 155 bases too early** (Primulaceae, Actinidiaceae; 17 of 1,705
+  development genomes). Two of the 3,000 reference sequences are annotated that way in one of their two copies.
+  They are no longer used.
 - **`table2asn` could leave out every gene without a message.** It matches the sequence to the `.tbl` by name, and the
   user's FASTA file often has another name than the output. The run now also writes `<name>.fsa`, the
   sequence under the name used in the `.tbl`, with the taxon, topology and genetic code in its header.
