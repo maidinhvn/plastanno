@@ -102,6 +102,12 @@ the ATG of MKAFHLLLF and psbC on the GTG of VETLFNG, where experiments found tra
 most GenBank records have an ATG 54 and 36 bases before them. In rps18 the ATG before the repeats of
 the grasses replaces the inner one (..DYRN-MSLI).
 
+**rps12 without a call of exon 1 (3.2.2).** `special_cases.handle_rps12` builds the gene from the calls of the
+engines. When that builds nothing, `annotate/rps12_search` compares residues 2-38 (exon 1) and 39-115 (exon 2) of the
+reference proteins with the six frames, without gaps. If both lie in one open frame the gene is written in one piece
+(green algae); otherwise the same reconstruction as before starts from these places, once for each copy. If this fails
+as well, the pieces are left out and the `.report` names them.
+
 **Files for GenBank (3.2.2).** The `.fsa` carries the sequence under the name used in the `.tbl`, because
 table2asn drops every feature when the names differ; `verify` compares the two. In the `.tbl` the gene name (and
 the `locus_tag`, only with `--locus-tag-prefix`) stands on the gene feature alone: table2asn passes it on by

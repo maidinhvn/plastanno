@@ -309,8 +309,8 @@ def _reconstruct_rps12_copy(genome, exon1, ir_strand, exon2_start_g, refs, cache
             continue
         idn = max(difflib.SequenceMatcher(None, prot[:n], r, autojunk=False).ratio()
                   for r in cand_refs)
-        if idn >= 0.85 and (best is None or idn > best[0]):
-            best = (idn, (s2, e2), None, True)
+        if idn >= 0.85 and (best is None or idn > best[0] or (idn == best[0] and best[2])):
+            best = (idn, (s2, e2), None, True)      # of two equal ones, that without an intron
     if cache is not None:
         cache[key] = best
     return _placed(best)
@@ -333,6 +333,9 @@ def _load_rps12_refs(protein_db):
     return whole or seqs
 
 
+RPS12_ABSENT = "rps12 is not in the output"       # begins the message; the pipeline copies it to the report
+
+
 def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
     """Reconstruct trans-spliced rps12 as one feature per IR copy.
 
@@ -341,8 +344,9 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
     opposite strands. We keep the precise 5' exon (from Engine A), locate exon2 in
     each IR copy with Exonerate, then reconstruct exon2/exon3 boundaries by
     reference-protein identity (`_reconstruct_rps12_copy`). Each copy is emitted as
-    a trans-spliced CDS carrying per-exon strands. If reconstruction fails, the raw
-    rps12 fragments are left untouched (no regression).
+    a trans-spliced CDS carrying per-exon strands. If this builds nothing, the parts are
+    located without the engines (rps12_search), which also finds a gene in one piece. If
+    that fails too, the raw fragments are dropped and the message says where they were.
     """
     rps12 = [a for a in annotations if a.gene_name == "rps12"]
     if not rps12 or not protein_db:
@@ -465,7 +469,11 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
                 _coords.extract(genome_seq, h, glen).encode()).hexdigest(),
             model=lambda h: (h.start, h.end, h.strand))
         anchor = hit.start if hit.strand == 1 else hit.end
-        res = _reconstruct_rps12_copy(genome_seq, exon1, hit.strand, anchor, refs, solved)
+        _write(exon1, hit.strand, _reconstruct_rps12_copy(
+            genome_seq, exon1, hit.strand, anchor, refs, solved), "%s copy, " % region)
+
+    def _write(exon1, strand3, res, where, engine="AB"):
+        """Append the gene put together from exon 1 and the exons 2 and 3 found on `strand3`."""
         if not res:
             return
         idn, e2, e3 = res
@@ -476,7 +484,7 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
         # everything downstream.
         parts, pstr = [], []
         for (ps, pe), pst in (((exon1[0], exon1[1]), exon1[2]),
-                              (e2, hit.strand), (e3, hit.strand))[:3 if e3 else 2]:
+                              (e2, strand3), (e3, strand3))[:3 if e3 else 2]:
             arcs = _coords.region_arcs(ps, pe, glen)
             # An exon split by the origin is transcribed tail-first on the plus
             # strand and head-first on the minus, exactly as core.coords orders a
@@ -492,9 +500,9 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
             exon_strands=pstr,
             start=min(a for a, _ in parts),
             end=max(b for _, b in parts),
-            strand=exon1[2], engine="AB",
+            strand=exon1[2], engine=engine,
             confidence=0.9, flag="HIGH",
-            notes=["trans-spliced gene (%s copy, id=%.2f)" % (region, idn)],
+            notes=["trans-spliced gene (%sid=%.2f)" % (where, idn)],
         )
         feat.has_intron = True
         feat.is_trans_spliced = True
@@ -510,17 +518,42 @@ def handle_rps12(annotations, genome_seq, ir_boundaries, protein_db=None):
         _search("whole", (0, glen or len(genome_seq)), True)
 
     if not built:
-        # Reconstruction failed for every IR copy (commonly because Engine A's raw
-        # 5' exon does not start at the Met codon, so the spliced ORF is invalid).
-        # The leftover raw fragments are single-exon pieces that cannot match a
-        # trans-spliced reference, so drop them rather than emit false positives.
-        return other, ["rps12: reconstruction failed; dropped %d raw fragment(s)" % len(rps12)]
+        # No call of the engines is exon 1 with its start codon, or exon 2 was sought at a chance hit, or
+        # the gene is in one piece (green algae). The parts are located without the engines.
+        from .rps12_search import find
+        whole, firsts, seconds = find(genome_seq, refs, _starts)
+        engine = "".join(sorted(set("".join(f.engine for f in rps12))))
+        for s, e, st in whole:
+            built.append(Feature(
+                gene_name="rps12", gene_type="CDS", product="ribosomal protein S12",
+                start=s, end=e, strand=st, engine=engine, confidence=0.9, flag="HIGH",
+                notes=["one uninterrupted gene, located by the conserved residues 2-115"]))
+        if not whole:
+            # One gene for each copy of exons 2 and 3. Where these are single, exon 1 may lie in an
+            # inverted repeat that has grown over it: then one for each of its two strands.
+            firsts.sort(key=lambda e: (e[0] - _lsc_s) % (glen or 1))
+            other_strand = [e for e in firsts if e[2] != firsts[0][2]][:1]
+            for e1 in firsts[:1] + (other_strand if len(seconds) == 1 else []):
+                for s, e, st in seconds:
+                    _write(e1, st, _reconstruct_rps12_copy(
+                        genome_seq, e1, st, s if st == 1 else e, refs, solved),
+                        "exons located by the conserved residues 2-115, ", engine)
+
+    if not built:
+        # The raw fragments are single-exon pieces that cannot match a trans-spliced reference, so
+        # drop them rather than emit false positives, and say so in the report.
+        return other, ["%s: pieces of the gene were found (%s) but could not be put together. "
+                       "Look at these places by hand." % (RPS12_ABSENT, ", ".join(
+                           "%d-%d %s" % (f.start + 1, f.end, "-" if f.strand == -1 else "+")
+                           for f in sorted(rps12, key=lambda f: f.start)))]
     # collapse identical reconstructions (e.g. when only one IR copy is real)
     uniq = []
     for f in built:
         if not any(f.exons == u.exons for u in uniq):
             uniq.append(f)
-    return other + uniq, ["rps12: reconstructed %d trans-spliced copy(ies)" % len(uniq)]
+    n = sum(f.is_trans_spliced for f in uniq)
+    return other + uniq, ["rps12: reconstructed %d trans-spliced copy(ies)" % n if n
+                          else "rps12: %d uninterrupted gene(s)" % len(uniq)]
 
 
 # ── petB/petD short first exon ────────────────────────────────────────────────

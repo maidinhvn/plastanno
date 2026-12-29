@@ -256,7 +256,7 @@ def run(
 
     # ── Step 6: Special cases ─────────────────────────────────────────────────
     print("\n[6/7] Handling special cases...")
-    from .annotate.special_cases import run_all_special_cases
+    from .annotate.special_cases import run_all_special_cases, RPS12_ABSENT
     annotations, changes = run_all_special_cases(
         annotations  = annotations,
         genome_seq   = genome_seq,
@@ -267,6 +267,8 @@ def run(
     )
     for change in changes:
         print(f"      {change}")
+        if change.startswith(RPS12_ABSENT):
+            run_warnings.append(change)
 
     # ── Step 6b: Splice-site refinement (multi-exon CDS) ──────────────────────
     from .annotate.refine_splice import refine_all

@@ -10,8 +10,8 @@ in older entries were measured as each entry states, and are kept as a record.
 
 ## [3.2.2] — unreleased
 
-Three start codons are corrected, and the files for a GenBank submission can be used as they are.
-No other gene changes, and the reference database is that of 3.2.1 (no `fetch-db` needed after upgrading).
+Three start codons are corrected, rps12 is no longer lost, and the files for a GenBank submission can be used as
+they are. No other gene changes, and the reference database is that of 3.2.1 (no `fetch-db` needed after upgrading).
 
 ### Fixed
 
@@ -22,6 +22,11 @@ No other gene changes, and the reference database is that of 3.2.1 (no `fetch-db
   chloroplast extract (Kuroda et al. 2007, doi 10.1093/pcp/pcm097).
 - **rps18 of many grasses lacked its first 64 to 66 amino acids,** the repeats at the head of the protein.
   In maize ribosomes cover this part of the gene.
+- **rps12 was missing in some genomes, and only the text on the screen said so.** The gene was put together from a call
+  of its short first exon; without one it was dropped. This happened in 57 of 1,705 development genomes: 19 land plants
+  and 38 green algae, whose rps12 is one uninterrupted gene. The parts are now also located directly, by the residues
+  that all plants share, and 49 of the 57 genomes get their rps12. If pieces are found but do not make a gene, the
+  `.report` now says so and gives the places.
 - **`table2asn` could leave out every gene without a message.** It matches the sequence to the `.tbl` by name, and the
   user's FASTA file often has another name than the output. The run now also writes `<name>.fsa`, the
   sequence under the name used in the `.tbl`, with the taxon, topology and genetic code in its header.
