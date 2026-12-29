@@ -22,8 +22,11 @@ and with it:
 |---|---|---|
 | 718 flowering plants | 87.7 to 87.8 % | 86.0 to 86.1 % |
 | 100 ferns | 58.7 to 78.9 % | 85.1 to 87.8 % |
-| 74 gymnosperms | 79.9 to 80.9 % | 39.1 to 54.1 % |
-| 53 bryophytes | 80.1 to 82.8 % | 62.3 to 63.3 % |
+| 85 gymnosperms | 79.4 to 80.7 % | 44.3 to 55.9 % |
+| 42 bryophytes | 81.0 to 83.9 % | 62.3 to 63.5 % |
+
+(Corrected after the release: 11 cycads had been counted as bryophytes. The entry said 74 gymnosperms, CDS 79.9 to 80.9 %, rRNA
+39.1 to 54.1 %, and 53 bryophytes, CDS 80.1 to 82.8 %, rRNA 62.3 to 63.3 %. The software is not affected.)
 
 tRNA is unchanged. In the three groups after the first, the species itself was left out of the table. Of the CDS flagged HIGH in
 the 718, 96.9 % are as in GenBank (88.3 % before), of those flagged MEDIUM 73.5 %, of those flagged NEEDS_REVIEW 44.6 %. HIGH now holds
