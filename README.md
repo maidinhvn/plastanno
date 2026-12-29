@@ -518,6 +518,7 @@ For many genomes, running several at a time still gains more than adding threads
 If you use Plastanno, please cite both of these, archived on Zenodo:
 - **The software:** [doi.org/10.5281/zenodo.23073714](https://doi.org/10.5281/zenodo.23073714).
   This DOI covers all versions. Each version also has its own:
+  [10.5281/zenodo.25741204](https://doi.org/10.5281/zenodo.25741204) for 3.3.0,
   [10.5281/zenodo.25672845](https://doi.org/10.5281/zenodo.25672845) for 3.2.1,
   [10.5281/zenodo.25654372](https://doi.org/10.5281/zenodo.25654372) for 3.2.0,
   [10.5281/zenodo.25602153](https://doi.org/10.5281/zenodo.25602153) for 3.1.2,
